@@ -12,23 +12,26 @@ function isVisualMsg(msg) {
   return /image|video|webp/.test(mime) || /imageMessage|videoMessage|stickerMessage/.test(msg?.mtype || '');
 }
 
+function isVideoMsg(msg) {
+  const mime = getMsgMime(msg);
+  return /video/.test(mime) || msg?.mtype === 'videoMessage';
+}
+
 function isAudioMsg(msg) {
   const mime = getMsgMime(msg);
   return /audio/.test(mime) || msg?.mtype === 'audioMessage';
 }
 
+function isAudioSourceMsg(msg) {
+  return isAudioMsg(msg) || isVideoMsg(msg);
+}
+
 function pickSources(m) {
   const q = m.quoted;
-  if (isVisualMsg(m) && q && isAudioMsg(q)) return { visual: m, audio: q };
+  if (isVisualMsg(m) && q && isAudioSourceMsg(q)) return { visual: m, audio: q };
   if (isAudioMsg(m) && q && isVisualMsg(q)) return { visual: q, audio: m };
-  if (q && isVisualMsg(q)) {
-    const isVid = /video/.test(getMsgMime(q)) || q.mtype === 'videoMessage';
-    return { visual: q, audio: isVid ? q : null };
-  }
-  if (isVisualMsg(m)) {
-    const isVid = /video/.test(getMsgMime(m)) || m.mtype === 'videoMessage';
-    return { visual: m, audio: isVid ? m : null };
-  }
+  if (q && isVisualMsg(q)) return { visual: q, audio: isVideoMsg(q) ? q : null };
+  if (isVisualMsg(m)) return { visual: m, audio: isVideoMsg(m) ? m : null };
   return null;
 }
 

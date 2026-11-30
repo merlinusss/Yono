@@ -12,99 +12,62 @@ const execFileAsync = promisify(execFile);
 ff.setFfmpegPath(ffmpegPath);
 
 
-async function webpToMp4(webpBuffer) {
-  const inputPath = path.join(tmpdir(), crypto.randomBytes(6).toString('hex') + '.webp')
-  const outputPath = path.join(tmpdir(), crypto.randomBytes(6).toString('hex') + '.mp4')
-
-  fs.writeFileSync(inputPath, webpBuffer)
-
-  await new Promise((resolve, reject) => {
-    ff(inputPath)
-      .outputOptions([
-        '-movflags', 'faststart',
-        '-pix_fmt', 'yuv420p',
-        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2' // Biar video valid
-      ])
-      .toFormat('mp4')
-      .save(outputPath)
-      .on('end', resolve)
-      .on('error', reject)
-  })
-
-  const result = fs.readFileSync(outputPath)
-  fs.unlinkSync(inputPath)
-  fs.unlinkSync(outputPath)
-  return result
+function tmpPath(ext) {
+  return path.join(tmpdir(), `${crypto.randomBytes(6).toString('hex')}${ext}`);
 }
-
-async function gifToWebp(media) {
-    const tmpFileOut = path.join(os.tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.webp`);
-    const tmpFileIn = path.join(os.tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.gif`);
-
-    try {
-        // Menulis buffer GIF ke file sementara
-        fs.writeFileSync(tmpFileIn, media);
-
-        // Menjalankan konversi GIF ke WebP menggunakan FFmpeg
-        await new Promise((resolve, reject) => {
-            ff(tmpFileIn)
-                .on('error', reject)
-                .on('end', () => resolve(true))
-                .outputOptions([
-                    '-vcodec', 'libwebp',
-                    '-vf', 'fps=15,scale=320:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse'
-                ])
-                .toFormat('webp')
-                .save(tmpFileOut);
-        });
-
-        // Membaca file WebP yang dihasilkan menjadi buffer
-        const buff = fs.readFileSync(tmpFileOut);
-
-        // Menghapus file sementara
-        fs.unlinkSync(tmpFileOut);
-        fs.unlinkSync(tmpFileIn);
-
-        return buff;
-    } catch (error) {
-        // Menangani kesalahan di sini
-        console.error('Terjadi kesalahan:', error);
-        throw error;
-    }
-}
-
-async function webpToImage(webpData) {
-    const tmpFileOut = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.jpg`);
-    const tmpFileIn = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.webp`);
-
-    fs.writeFileSync(tmpFileIn, webpData);
-
-    await new Promise((resolve, reject) => {
-        ff(tmpFileIn)
-            .on("error", reject)
-            .on("end", () => resolve(true))
-            .addOutputOptions([
-                '-vcodec', 'mjpeg', // Menggunakan codec MJPEG untuk JPG
-                '-q:v', '2', // Kualitas gambar (0-2), semakin kecil semakin tinggi kualitasnya
-                '-vf', 'fps=15', // Frame rate (opsional, sesuaikan dengan kebutuhan Anda)
-            ])
-            .toFormat('image2')
-            .save(tmpFileOut);
-    });
-
-    const buff = fs.readFileSync(tmpFileOut);
-    fs.unlinkSync(tmpFileOut);
-    fs.unlinkSync(tmpFileIn);
-    return buff;
-}
-
-
 
 function safeUnlink(filePath) {
-    try {
-        if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    } catch (_) {}
+  try {
+    if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch (_) {}
 }
+
+async function runFfmpegBuffer(media, inExt, outExt, configureFn) {
+  if (!Buffer.isBuffer(media) || media.length === 0) {
+    throw new Error('Buffer media kosong atau tidak valid');
+  }
+  const tmpIn = tmpPath(inExt);
+  const tmpOut = tmpPath(outExt);
+  fs.writeFileSync(tmpIn, media);
+  try {
+    await new Promise((resolve, reject) => {
+      const cmd = ff(tmpIn);
+      configureFn(cmd);
+      cmd.on('end', () => resolve(true)).on('error', reject).save(tmpOut);
+    });
+    return fs.readFileSync(tmpOut);
+  } finally {
+    safeUnlink(tmpIn);
+    safeUnlink(tmpOut);
+  }
+}
+
+function webpToMp4(webpBuffer) {
+  return runFfmpegBuffer(webpBuffer, '.webp', '.mp4', (cmd) => {
+    cmd.outputOptions([
+      '-movflags', 'faststart',
+      '-pix_fmt', 'yuv420p',
+      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+    ]).toFormat('mp4');
+  });
+}
+
+function gifToWebp(media) {
+  return runFfmpegBuffer(media, '.gif', '.webp', (cmd) => {
+    cmd.outputOptions([
+      '-vcodec', 'libwebp',
+      '-vf', 'fps=15,scale=320:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse',
+    ]).toFormat('webp');
+  });
+}
+
+function webpToImage(webpData) {
+  return runFfmpegBuffer(webpData, '.webp', '.jpg', (cmd) => {
+    cmd.addOutputOptions(['-vcodec', 'mjpeg', '-q:v', '2', '-vf', 'fps=15']).toFormat('image2');
+  });
+}
+
+
 
 function isAnimatedWebp(buf) {
     if (!Buffer.isBuffer(buf) || buf.length < 16) return false;
@@ -113,142 +76,86 @@ function isAnimatedWebp(buf) {
     return buf.includes(Buffer.from('ANIM'));
 }
 
-async function imageToWebp (media) {
-    if (!Buffer.isBuffer(media) || media.length === 0) {
-        throw new Error('Buffer media gambar kosong atau tidak valid');
-    }
-    // Bundled ffmpeg (2018) fails to decode animated WebP (ANIM/ANMF); return as-is
-    if (isAnimatedWebp(media)) {
-        return media;
-    }
-
-    const tmpFileOut = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.webp`)
-    const tmpFileIn = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.jpg`)
-
-    fs.writeFileSync(tmpFileIn, media)
-
-    try {
-        await new Promise((resolve, reject) => {
-            ff(tmpFileIn)
-                .on("error", reject)
-                .on("end", () => resolve(true))
-                .addOutputOptions([
-                    "-vcodec",
-                    "libwebp",
-                    "-vf",
-                    "scale='min(320,iw)':min'(320,ih)':force_original_aspect_ratio=decrease,fps=15, pad=320:320:-1:-1:color=white@0.0, split [a][b]; [a] palettegen=reserve_transparent=on:transparency_color=ffffff [p]; [b][p] paletteuse"
-                ])
-                .toFormat("webp")
-                .save(tmpFileOut)
-        })
-
-        return fs.readFileSync(tmpFileOut)
-    } finally {
-        safeUnlink(tmpFileOut)
-        safeUnlink(tmpFileIn)
-    }
-}
-
-async function videoToWebp(media) {
+async function imageToWebp(media) {
   if (!Buffer.isBuffer(media) || media.length === 0) {
-    throw new Error('Buffer media video kosong atau tidak valid')
+    throw new Error('Buffer media gambar kosong atau tidak valid');
   }
-  const isGif = media.toString('hex', 0, 4) === '47494638';
-  const ext = isGif ? '.gif' : '.mp4';
+  // Bundled ffmpeg (2018) fails to decode animated WebP (ANIM/ANMF); return as-is
+  if (isAnimatedWebp(media)) return media;
+  return runFfmpegBuffer(media, '.jpg', '.webp', (cmd) => {
+    cmd.addOutputOptions([
+      '-vcodec', 'libwebp',
+      '-vf', "scale='min(320,iw)':min'(320,ih)':force_original_aspect_ratio=decrease,fps=15, pad=320:320:-1:-1:color=white@0.0, split [a][b]; [a] palettegen=reserve_transparent=on:transparency_color=ffffff [p]; [b][p] paletteuse",
+    ]).toFormat('webp');
+  });
+}
 
-  const tmpIn = path.join(tmpdir(), `${crypto.randomBytes(6).toString("hex")}${ext}`)
-  const tmpOut = path.join(tmpdir(), `${crypto.randomBytes(6).toString("hex")}.webp`)
+function videoToWebp(media) {
+  const isGif = Buffer.isBuffer(media) && media.toString('hex', 0, 4) === '47494638';
+  return runFfmpegBuffer(media, isGif ? '.gif' : '.mp4', '.webp', (cmd) => {
+    cmd.addOutputOptions([
+      '-vcodec', 'libwebp',
+      '-vf', "scale='min(320,iw)':min'(320,ih)':force_original_aspect_ratio=decrease,fps=15," +
+             'pad=320:320:-1:-1:color=white@0.0,split [a][b];[a] palettegen=reserve_transparent=on:transparency_color=ffffff [p];' +
+             '[b][p] paletteuse',
+      '-loop', '0',
+      '-ss', '00:00:00',
+      '-t', '00:00:05',
+      '-preset', 'default',
+      '-an', '-vsync', '0',
+    ]).toFormat('webp');
+  });
+}
 
-  fs.writeFileSync(tmpIn, media)
+async function attachWebpExif(wMedia, metadata = {}) {
+  const tmpFileIn = tmpPath('.webp');
+  fs.writeFileSync(tmpFileIn, wMedia);
+  if (!metadata.packname && !metadata.author) {
+    return tmpFileIn;
+  }
 
+  const tmpFileOut = tmpPath('.webp');
   try {
-    await new Promise((resolve, reject) => {
-      ff(tmpIn)
-        .addOutputOptions([
-          "-vcodec", "libwebp",
-          "-vf", "scale='min(320,iw)':min'(320,ih)':force_original_aspect_ratio=decrease,fps=15," +
-                 "pad=320:320:-1:-1:color=white@0.0,split [a][b];[a] palettegen=reserve_transparent=on:transparency_color=ffffff [p];" +
-                 "[b][p] paletteuse",
-          "-loop", "0",
-          "-ss", "00:00:00",
-          "-t", "00:00:05",
-          "-preset", "default",
-          "-an", "-vsync", "0"
-        ])
-        .toFormat("webp")
-        .on("end", resolve)
-        .on("error", reject)
-        .save(tmpOut)
-    })
-
-    return fs.readFileSync(tmpOut)
+    const img = new webp.Image();
+    const json = {
+      'sticker-pack-id': 'https://github.com/DikaArdnt/Hisoka-Morou',
+      'sticker-pack-name': metadata.packname,
+      'sticker-pack-publisher': metadata.author,
+      emojis: metadata.categories ? metadata.categories : [''],
+    };
+    const exifAttr = Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
+    const jsonBuff = Buffer.from(JSON.stringify(json), 'utf-8');
+    const exif = Buffer.concat([exifAttr, jsonBuff]);
+    exif.writeUIntLE(jsonBuff.length, 14, 4);
+    await img.load(tmpFileIn);
+    img.exif = exif;
+    await img.save(tmpFileOut);
+    return tmpFileOut;
+  } catch (err) {
+    safeUnlink(tmpFileOut);
+    throw err;
   } finally {
-    safeUnlink(tmpIn)
-    safeUnlink(tmpOut)
+    safeUnlink(tmpFileIn);
   }
 }
 
-async function writeExifImg (media, metadata) {
-    let wMedia = await imageToWebp(media)
-    const tmpFileIn = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.webp`)
-    const tmpFileOut = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.webp`)
-    fs.writeFileSync(tmpFileIn, wMedia)
-
-    if (metadata.packname || metadata.author) {
-        const img = new webp.Image()
-        const json = { "sticker-pack-id": `https://github.com/DikaArdnt/Hisoka-Morou`, "sticker-pack-name": metadata.packname, "sticker-pack-publisher": metadata.author, "emojis": metadata.categories ? metadata.categories : [""] }
-        const exifAttr = Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00])
-        const jsonBuff = Buffer.from(JSON.stringify(json), "utf-8")
-        const exif = Buffer.concat([exifAttr, jsonBuff])
-        exif.writeUIntLE(jsonBuff.length, 14, 4)
-        await img.load(tmpFileIn)
-        fs.unlinkSync(tmpFileIn)
-        img.exif = exif
-        await img.save(tmpFileOut)
-        return tmpFileOut
-    }
+async function writeExifImg(media, metadata) {
+  return attachWebpExif(await imageToWebp(media), metadata);
 }
 
-async function writeExifVid (media, metadata) {
-    let wMedia = await videoToWebp(media)
-    const tmpFileIn = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.webp`)
-    const tmpFileOut = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.webp`)
-    fs.writeFileSync(tmpFileIn, wMedia)
-
-    if (metadata.packname || metadata.author) {
-        const img = new webp.Image()
-        const json = { "sticker-pack-id": `https://github.com/DikaArdnt/Hisoka-Morou`, "sticker-pack-name": metadata.packname, "sticker-pack-publisher": metadata.author, "emojis": metadata.categories ? metadata.categories : [""] }
-        const exifAttr = Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00])
-        const jsonBuff = Buffer.from(JSON.stringify(json), "utf-8")
-        const exif = Buffer.concat([exifAttr, jsonBuff])
-        exif.writeUIntLE(jsonBuff.length, 14, 4)
-        await img.load(tmpFileIn)
-        fs.unlinkSync(tmpFileIn)
-        img.exif = exif
-        await img.save(tmpFileOut)
-        return tmpFileOut
-    }
+async function writeExifVid(media, metadata) {
+  return attachWebpExif(await videoToWebp(media), metadata);
 }
 
-async function writeExif (media, metadata) {
-    let wMedia = /webp/.test(media.mimetype) ? media.data : /image/.test(media.mimetype) ? await imageToWebp(media.data) : /video/.test(media.mimetype) ? await videoToWebp(media.data) : ""
-    const tmpFileIn = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.webp`)
-    const tmpFileOut = path.join(tmpdir(), `${crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.webp`)
-    fs.writeFileSync(tmpFileIn, wMedia)
-
-    if (metadata.packname || metadata.author) {
-        const img = new webp.Image()
-        const json = { "sticker-pack-id": `https://github.com/DikaArdnt/Hisoka-Morou`, "sticker-pack-name": metadata.packname, "sticker-pack-publisher": metadata.author, "emojis": metadata.categories ? metadata.categories : [""] }
-        const exifAttr = Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00])
-        const jsonBuff = Buffer.from(JSON.stringify(json), "utf-8")
-        const exif = Buffer.concat([exifAttr, jsonBuff])
-        exif.writeUIntLE(jsonBuff.length, 14, 4)
-        await img.load(tmpFileIn)
-        fs.unlinkSync(tmpFileIn)
-        img.exif = exif
-        await img.save(tmpFileOut)
-        return tmpFileOut
-    }
+async function writeExif(media, metadata) {
+  const wMedia = /webp/.test(media.mimetype)
+    ? media.data
+    : /image/.test(media.mimetype)
+      ? await imageToWebp(media.data)
+      : /video/.test(media.mimetype)
+        ? await videoToWebp(media.data)
+        : '';
+  return attachWebpExif(wMedia, metadata);
 }
 
 function waveformFromPcm(pcm, bars = 64) {
