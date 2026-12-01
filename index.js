@@ -180,7 +180,7 @@ async function connectToWhatsApp() {
 
   const { state, saveCreds } = await useMultiFileAuthState(global.sessionName);
   const { version, isLatest } = await fetchLatestBaileysVersion({ timeout: 5000 }).catch(() => ({
-    version: [2, 3000, 1043857760],
+    version: [2, 3000, 1056643362],
     isLatest: false,
   }));
 
