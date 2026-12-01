@@ -23,7 +23,7 @@ module.exports = {
 
     if (!global.datagc[groupID]) {
       global.datagc[groupID] = { text_list: '', text_list_simbol: '' };
-      fs.writeFileSync(DB_GROUP_PATH, JSON.stringify(global.datagc, null, 2));
+      await fs.promises.writeFile(DB_GROUP_PATH, JSON.stringify(global.datagc, null, 2));
     }
 
     const defaultRaw = loadTemplate('list', 'Halo {TAG}\n\n{SIMBOL}');
@@ -59,24 +59,26 @@ module.exports = {
 
       await lenwy.sendMessage(m.chat, { text: finalText, mentions: [m.sender] }, { quoted: m });
 
-      const buttons = sortedList.map(i => ({ title: i.key, id: i.key }));
-      await lenwy.sendMessage(from, {
-        interactiveMessage: {
-          header: `✨ Hai ini List di group ${groupName}`,
-          footer: 'silahkan klik tombol di bawah ini lalu pilih *list* yang tersedia',
-          nativeFlowMessage: {
-            buttons: [
-              {
-                name: 'single_select',
-                buttonParamsJson: JSON.stringify({
-                  title: '📝 List',
-                  sections: [{ title: '✨ Daftar', rows: buttons }],
-                }),
-              },
-            ],
+      if (global.db.data.chats[m.chat]?.button !== false) {
+        const buttons = sortedList.map(i => ({ title: i.key, id: i.key }));
+        await lenwy.sendMessage(from, {
+          interactiveMessage: {
+            header: `✨ Hai ini List di group ${groupName}`,
+            footer: 'silahkan klik tombol di bawah ini lalu pilih *list* yang tersedia',
+            nativeFlowMessage: {
+              buttons: [
+                {
+                  name: 'single_select',
+                  buttonParamsJson: JSON.stringify({
+                    title: '📝 List',
+                    sections: [{ title: '✨ Daftar', rows: buttons }],
+                  }),
+                },
+              ],
+            },
           },
-        },
-      }, { quoted: m });
+        }, { quoted: m });
+      }
     } catch (err) {
       console.error(err);
       m.reply(`❌ *Terjadi Kesalahan Saat Menampilkan List*`);

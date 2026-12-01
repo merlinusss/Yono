@@ -1,8 +1,10 @@
 module.exports = {
   command: 'owner',
   category: 'INFO',
-  async execute({ lenwy, m, text, author }) {
+  async execute({ lenwy, m, text }) {
     if (text) return;
-    await lenwy.sendContact(m.chat, author.map(i => i.split('@')[0]), m.quoted ? m.quoted.fakeObj : m);
+    const ownerNumber = String(global.owner || '').replace(/[^0-9]/g, '');
+    if (!ownerNumber) return;
+    await lenwy.sendContact(m.chat, [ownerNumber], m.quoted ? m.quoted.fakeObj : m);
   },
 };

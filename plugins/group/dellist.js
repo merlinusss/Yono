@@ -24,7 +24,7 @@ module.exports = {
         text: '❌ Item tidak ditemukan. Pilih dari daftar di bawah atau cek kembali nama itemnya.',
       }, { quoted: m });
 
-      if (buttons.length > 0) {
+      if (buttons.length > 0 && global.db.data.chats[m.chat]?.button !== false) {
         await lenwy.sendMessage(m.chat, {
           interactiveMessage: {
             header: 'Pilih item yang ingin dihapus',

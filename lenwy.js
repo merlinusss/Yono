@@ -181,8 +181,11 @@ if (!global.datagc) {
   }
 }
 
+const { handleGroupProtect } = require('./library/groupProtect');
+const { handleQuizAnswer } = require('./library/quizHandler');
+const { handleAfk } = require('./library/afkHandler');
+
 const PREFIX_REGEX = /^[°zZ#$@+,.?=''():√%!¢£¥€π¤ΠΦ&><™©®Δ^βα¦|/\\©^]/;
-const TOXIC_REGEX = /(ewe|bangsad|mmk|koncol|puki|kojtol|kintil|momok|nigga|ajg|ewean|yatim|anjing|kontol|memek|bangsat|babi|goblok|goblog|kntl|pepek|ppk|ngentod|ngentd|ngntd|kentod|kntd|bgst|anjg|anj|fuck|hitam|ireng|jawir|gay|asw|ktl|ngentot|ngewe|bokep|bkp)/i;
 const LIST_COLORS = ['red', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'gray'];
 const MORE_CHAR = String.fromCharCode(8206);
 const READMORE_STR = MORE_CHAR.repeat(4001);
@@ -392,6 +395,7 @@ module.exports = lenwy = async (lenwy, m, chatUpdate, store) => {
         user.afk[m.chat] ??= { time: -1, reason: '' };
 
         const chats = (global.db.data.chats[m.chat] ??= {});
+        chats.button ??= true;
         chats.onlyAdmin ??= false;
         chats.wlcm ??= true;
         chats.left ??= true;
@@ -500,50 +504,8 @@ module.exports = lenwy = async (lenwy, m, chatUpdate, store) => {
     }
 
     // ========== ANTI FITUR ========== //
-    const chat = global.db.data.chats[m.chat] || {};
-    const isNormalMember = m.isGroup && !m.key.fromMe && !isCreator && !isAdmins;
-    const isThisGcLink = chat.linkgc ? new RegExp(chat.linkgc, 'i').test(rawBody) : false;
-    const punish = async (replyMsg, shouldKick = false) => {
-      if (replyMsg) m.reply(replyMsg);
-      lenwy.sendMessage(m.chat, { delete: m.key });
-      if (shouldKick) {
-        await sleep(1500);
-        await lenwy.groupParticipantsUpdate(m.chat, [m.sender], 'remove');
-      }
-    };
-
-    if (isNormalMember) {
-      if (chat.antilinktt && (bodyLower.includes('vt.tiktok.com') || bodyLower.includes('tiktok.com'))) {
-        return punish('Anti link TikTok sedang aktif, pesan kamu dihapus.');
-      }
-      if (chat.antilinkyt && (bodyLower.includes('youtube.com') || bodyLower.includes('youtu.be'))) {
-        return punish('Anti link YouTube sedang aktif, pesan kamu dihapus.');
-      }
-      if (chat.antiwame && bodyLower.includes('wa.me')) {
-        return punish('Anti wa.me sedang aktif, pesan kamu dihapus.');
-      }
-      if (!isThisGcLink && bodyLower.includes('chat.whatsapp.com')) {
-        if (chat.antilinkgc1) return punish('Anti link grup sedang aktif, pesan kamu dihapus.', false);
-        if (chat.antilinkgc2) {
-          return punish('Anti link grup sedang aktif, pesan kamu dihapus dan kamu dikeluarkan.', true);
-        }
-      }
-      if (!isThisGcLink && bodyLower.includes('http')) {
-        if (chat.antilink1) return punish('Anti link sedang aktif, pesan kamu dihapus.', false);
-        if (chat.antilink2) {
-          return punish('Anti link sedang aktif, pesan kamu dihapus dan kamu dikeluarkan.', true);
-        }
-      }
-      if (TOXIC_REGEX.test(m.text || budy || rawBody)) {
-        if (chat.antitoxic1) return punish(null, false);
-        if (chat.antitoxic2) return punish(null, true);
-      }
-      if (m.mtype === 'groupStatusMentionMessage') {
-        if (chat.antisw1) return punish('Anti status mention sedang aktif, pesan kamu dihapus.', false);
-        if (chat.antisw2) {
-          return punish('Anti status mention sedang aktif, pesan kamu dihapus dan kamu dikeluarkan.', true);
-        }
-      }
+    if (await handleGroupProtect({ lenwy, m, rawBody, bodyLower, budy, isCreator, isAdmins })) {
+      return;
     }
 
     if (
@@ -574,101 +536,25 @@ module.exports = lenwy = async (lenwy, m, chatUpdate, store) => {
     }
 
     // ========== KUIS & GAME TEBAK ========== //
-    const senderKey = (m.sender || '').split('@')[0];
-    const quizMap = {
-      kuismath: {
-        data: kuismath,
-        key: kuismath[m.chat] !== undefined ? m.chat : senderKey,
-        title: 'Kuis Matematika',
-        replay: 'math',
-        isNumberGame: true,
+    const quizHandled = await handleQuizAnswer({
+      m,
+      rawBody,
+      bodyLower,
+      isCmd,
+      prefix,
+      botNumber,
+      games: {
+        kuismath,
+        tebakgambar,
+        tebakkata,
+        caklontong,
+        caklontong_desk,
+        tebakkalimat,
+        tebaklirik,
+        tebakangka,
       },
-      tebakgambar: {
-        data: tebakgambar,
-        key: m.chat,
-        title: 'Tebak Gambar',
-        replay: 'tebak gambar',
-      },
-      tebakkata: {
-        data: tebakkata,
-        key: m.chat,
-        title: 'Tebak Kata',
-        replay: 'tebak kata',
-      },
-      caklontong: {
-        data: caklontong,
-        key: m.chat,
-        title: 'Tebak Lontong',
-        replay: 'tebak lontong',
-        extraDelete: () => delete caklontong_desk[m.chat],
-      },
-      tebakkalimat: {
-        data: tebakkalimat,
-        key: m.chat,
-        title: 'Tebak Kalimat',
-        replay: 'tebak kalimat',
-      },
-      tebaklirik: {
-        data: tebaklirik,
-        key: m.chat,
-        title: 'Tebak Lirik',
-        replay: 'tebak lirik',
-      },
-      tebakangka: {
-        data: tebakangka,
-        key: m.chat,
-        title: 'Tebak Angka',
-        replay: 'tebak angka',
-        isNumberGame: true,
-      },
-    };
-
-    const isQuotingBot = Boolean(
-      m.quoted && botNumber.includes((m.quoted.sender || '').replace(/[^0-9]/g, ''))
-    );
-
-    if (!m.key.fromMe && !isCmd && rawBody) {
-      for (const { data, key, title, replay, extraDelete, isNumberGame } of Object.values(quizMap)) {
-        if (!key || data[key] === undefined) continue;
-
-        if (isNumberGame) {
-          if (!/^-?\d+$/.test(rawBody.trim())) continue;
-          const userTebak = parseInt(rawBody.trim(), 10);
-          const jawabanBenar = parseInt(data[key], 10);
-
-          if (userTebak === jawabanBenar) {
-            await m.reply(
-              `*${title}*\nJawaban benar! Ketik *${prefix + replay}* jika ingin bermain lagi.`
-            );
-            delete data[key];
-          } else if (title === 'Tebak Angka') {
-            const clue =
-              userTebak > jawabanBenar ? 'Angka terlalu besar' : 'Angka terlalu kecil';
-            await m.reply(`❌ Salah! ${clue}.`);
-          } else if (isQuotingBot) {
-            await m.reply('❌ Jawaban salah!');
-          }
-          return;
-        }
-
-        const jawaban = String(data[key]).toLowerCase().trim();
-        if (bodyLower.trim() === jawaban) {
-          const desk =
-            title === 'Tebak Lontong' && caklontong_desk[key]
-              ? `\nPenjelasan: ${caklontong_desk[key]}`
-              : '';
-          await m.reply(
-            `*${title}*\nJawaban benar!${desk}\nKetik *${prefix + replay}* jika ingin bermain lagi.`
-          );
-          delete data[key];
-          if (extraDelete) extraDelete();
-          return;
-        } else if (isQuotingBot) {
-          await m.reply('❌ Jawaban salah!');
-          return;
-        }
-      }
-    }
+    });
+    if (quizHandled) return;
 
     // ========== TICTACTOE ========== //
     const room = Object.values(tictactoe).find(
@@ -766,36 +652,7 @@ Ketik *nyerah* untuk menyerah`;
     }
 
     // ========== AFK ========== //
-    if (m.isGroup) {
-      const mentionUser = [
-        ...new Set([...(m.mentionedJid || []), ...(m.quoted ? [m.quoted.sender] : [])]),
-      ];
-      for (const jid of mentionUser) {
-        const user = global.db.data.users[jid];
-        const afkData = user?.afk?.[m.chat];
-        if (!afkData || !afkData.time || afkData.time < 0) continue;
-
-        const ygSedangAfk = (await lenwy.getName(jid)) || jid;
-        const pushnameYgNgetag = (await lenwy.getName(m.sender)) || m.sender;
-
-        m.reply(
-          `${pushnameYgNgetag}, jangan tag *${ygSedangAfk}*, dia sedang AFK.\nAlasan: ${
-            afkData.reason || 'Tidak ada'
-          }\nSelama: ${clockString(new Date() - afkData.time)}`
-        );
-      }
-
-      const senderAfk = global.db.data.users[m.sender]?.afk?.[m.chat];
-      if (senderAfk && senderAfk.time > -1) {
-        m.reply(
-          `*${pushname}* telah kembali dari AFK.\nAlasan: ${
-            senderAfk.reason || 'Tidak ada'
-          }\nSelama: ${clockString(new Date() - senderAfk.time)}`
-        );
-        senderAfk.time = -1;
-        senderAfk.reason = '';
-      }
-    }
+    await handleAfk({ lenwy, m, pushname, clockString });
 
     // ========== DISPATCH KE PLUGINS ========== //
     if (matchedPlugin) {

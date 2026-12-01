@@ -9,6 +9,7 @@ module.exports = {
       const check = (status) => (status ? '✅' : '❌');
       const statusMessage = `*📊 Status ${groupName}*\n\n` +
         `*Pengaturan Umum:*\n` +
+        `• Button: ${check(groupData.button !== false)}\n` +
         `• Onlyadmin: ${check(groupData.onlyAdmin)}\n` +
         `• Welcome: ${check(groupData.wlcm)}\n` +
         `• Left: ${check(groupData.left)}\n\n` +
