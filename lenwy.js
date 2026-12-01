@@ -424,12 +424,7 @@ module.exports = lenwy = async (lenwy, m, chatUpdate, store) => {
       console.error(err);
     }
 
-    if (isCmd) {
-      if (global.db.data.chats[m.chat]?.onlyAdmin && !isAdmins && !isCreator && !isBot) return;
-      if (isGcMuted && !isCreator && !isBot) return;
-      if (!m.isGroup && !isCreator && !isBot) return;
-      if (isBan) return;
-
+    const logTerminalMessage = (content) => {
       console.log(
         color(
           `\n⏰ [ ${jamnya}:${menitnya}:${detiknya} ]`,
@@ -441,13 +436,27 @@ module.exports = lenwy = async (lenwy, m, chatUpdate, store) => {
         ),
         color(`\n👤 ${pushname || 'NoName'}`, 'cyan'),
         color(':', 'white'),
-        color(`${body}`, 'green', 'bold')
+        color(`${content}`, 'green', 'bold')
       );
+    };
+
+    const isPrivilegedSender = isCreator || premiumNumbers.includes(senderNumber);
+
+    if (isCmd) {
+      if (global.db.data.chats[m.chat]?.onlyAdmin && !isAdmins && !isCreator && !isBot) return;
+      if (isGcMuted && !isCreator && !isBot) return;
+      if (!m.isGroup && !isCreator && !isBot) return;
+      if (isBan) return;
+
+      logTerminalMessage(body);
 
       if (!isUser) {
         pengguna.push(sender);
         fs.writeFileSync('./storage/user.json', JSON.stringify(pengguna, null, 2));
       }
+    } else if (!m.key.fromMe && !isBot && isPrivilegedSender && m.message) {
+      const chatPreview = rawBody || `[${m.mtype || 'unknown'}]`;
+      logTerminalMessage(chatPreview);
     }
 
     if (global.db.data.settings[botNumber]?.autoread && m.message) {
