@@ -69,6 +69,7 @@ const pathDigi = './database/daftarProdukDigiflazz.json'
   }
   
   async function simpanKeFileJSON() {
+    if (!global.usernamedigi || !global.productkeydigi) return;
     const filePath = path.join(__dirname, pathDigi);
     const batasWaktuMs = 6 * 60 * 1000; 
 
@@ -98,41 +99,39 @@ const pathDigi = './database/daftarProdukDigiflazz.json'
   setInterval(simpanKeFileJSON, 60 * 1000);
   
   async function cekLayananDigiPrabayar() {
-    return JSON.parse(fs.readFileSync(path.join(__dirname, pathDigi), 'utf-8'));
-  }
-  
-  
-  async function isiSaldoDigi(amount, bank, owner_name) {
-      const sign = crypto.createHash('md5').update(global.usernamedigi + global.productkeydigi + "deposit").digest('hex')
-      const url = 'https://api.digiflazz.com/v1/cek-saldo'
-    
-      try {
-          const response = await fetch(url, {
-              method: 'POST',
-              headers: {
-                  'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({
-                  username: global.usernamedigi,
-                  amount: amount,
-                  bank: bank,
-                  owner_name,
-                  sign: sign
-              })
-          })
-    
-          const data = await response.json()
-          console.log(sign)
-          if (data) {
-              return data
-          } else {
-              throw new Error('Error: ' + JSON.stringify(data.data)) // Log yang lebih baik
-          }
-      } catch (error) {
-          console.error('Terjadi kesalahan:', error.message) // Hanya log error message
-          return null
-      }
+    try {
+      const filePath = path.join(__dirname, pathDigi);
+      if (!fs.existsSync(filePath)) return { data: [] };
+      return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    } catch {
+      return { data: [] };
     }
+  }
+
+  async function isiSaldoDigi(amount, bank, ownerName) {
+    const sign = crypto.createHash('md5').update(global.usernamedigi + global.productkeydigi + 'deposit').digest('hex');
+    const url = 'https://api.digiflazz.com/v1/deposit';
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: global.usernamedigi,
+          amount: Number(amount),
+          bank: String(bank || '').trim(),
+          owner_name: String(ownerName || '').trim(),
+          sign,
+        }),
+      });
+
+      const data = await response.json();
+      return data || null;
+    } catch (error) {
+      console.error('[Digiflazz] Gagal request deposit:', error.message);
+      return null;
+    }
+  }
   
   async function orderDigi(buyerSkuCode, customerNo, refId) {
     const sign = crypto.createHash('md5').update(global.usernamedigi + global.productkeydigi + refId).digest('hex');
@@ -169,11 +168,16 @@ const pathDigi = './database/daftarProdukDigiflazz.json'
   async function cekItemDigi(buyerSkuCode) {
     try {
         const filePath = path.join(__dirname, pathDigi);
+        if (!fs.existsSync(filePath)) {
+            return { status: false, message: 'Daftar produk belum tersedia' };
+        }
   
         const fileData = fs.readFileSync(filePath, 'utf-8');
         const jsonData = JSON.parse(fileData);
+        const list = Array.isArray(jsonData?.data) ? jsonData.data : [];
   
-        const produk = jsonData.data.find(p => p.buyer_sku_code.toLowerCase() === buyerSkuCode.toLowerCase());
+        const query = String(buyerSkuCode || '').trim().toLowerCase();
+        const produk = list.find(p => p.buyer_sku_code.toLowerCase() === query);
   
         if (produk) {
             return {

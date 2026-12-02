@@ -1,8 +1,45 @@
 const fs = require('fs');
-const { loadTemplate, parseTemplate, applyTemplate } = require('../../library/template');
+const { loadTemplate, applyTemplate } = require('../../library/template');
 const { isAlreadyResponListGroup } = require('../../library/respon-list');
 
 const DB_GROUP_PATH = './storage/databaseGroup.json';
+const ITEM_LINE_RE = /\{(ITEM|KEY)(?:_UPPER|_LOWER)?\}/i;
+
+function renderListBody(rawTemplate, sortedList) {
+  const lines = String(rawTemplate || '').split(/\r?\n/);
+  const hasInlineItem = lines.some(line => ITEM_LINE_RE.test(line));
+
+  const formatRow = (rowTpl, item, idx) =>
+    applyTemplate(rowTpl, {
+      '{NO}': idx + 1,
+      '{ITEM}': item.key,
+      '{ITEM_UPPER}': item.key.toUpperCase(),
+      '{ITEM_LOWER}': item.key.toLowerCase(),
+      '{KEY}': item.key,
+      '{KEY_UPPER}': item.key.toUpperCase(),
+      '{KEY_LOWER}': item.key.toLowerCase(),
+    });
+
+  if (hasInlineItem) {
+    return lines
+      .map(line =>
+        ITEM_LINE_RE.test(line)
+          ? sortedList.map((item, idx) => formatRow(line, item, idx)).join('\n')
+          : line
+      )
+      .join('\n');
+  }
+
+  const fallbackRows = sortedList
+    .map((item, idx) => formatRow('▸ {NO}. *{ITEM}*', item, idx))
+    .join('\n');
+
+  if (/\{SIMBOL\}/i.test(rawTemplate)) {
+    return applyTemplate(rawTemplate, { '{SIMBOL}': fallbackRows });
+  }
+
+  return `${String(rawTemplate || '').trim()}\n\n${fallbackRows}`;
+}
 
 module.exports = {
   command: 'list',
@@ -22,17 +59,12 @@ module.exports = {
     const usertag = `@${m.sender.split('@')[0]}`;
 
     if (!global.datagc[groupID]) {
-      global.datagc[groupID] = { text_list: '', text_list_simbol: '' };
+      global.datagc[groupID] = { text_list: '' };
       await fs.promises.writeFile(DB_GROUP_PATH, JSON.stringify(global.datagc, null, 2));
     }
 
-    const defaultRaw = loadTemplate('list', 'Halo {TAG}\n\n{SIMBOL}');
+    const defaultRaw = loadTemplate('list', 'Halo {TAG}\n\n▸ {NO}. *{ITEM}*');
     const rawTemplate = global.datagc[groupID].text_list || defaultRaw;
-    const { meta, body: textListTemplate } = parseTemplate(rawTemplate);
-    const customSimbol = global.datagc[groupID].text_list_simbol;
-    const itemTemplate = customSimbol
-      ? (/\{KEY(?:_UPPER|_LOWER)?\}/i.test(customSimbol) ? customSimbol : `${customSimbol} *{KEY}*`)
-      : (meta.ITEM || '    ⋆˙⟡ *{KEY}*');
 
     try {
       const sortedList = db_respon_list
@@ -40,21 +72,13 @@ module.exports = {
         .sort((a, b) => a.key.localeCompare(b.key));
       if (sortedList.length === 0) return m.reply(`*Tidak ada list yang tersedia di grup ini*`);
 
-      const listBody = sortedList
-        .map((item, idx) => '\n' + applyTemplate(itemTemplate, {
-          '{NO}': idx + 1,
-          '{KEY}': item.key,
-          '{KEY_UPPER}': item.key.toUpperCase(),
-          '{KEY_LOWER}': item.key.toLowerCase(),
-        }))
-        .join('');
-      const finalText = applyTemplate(textListTemplate, {
+      const expandedText = renderListBody(rawTemplate, sortedList);
+      const finalText = applyTemplate(expandedText, {
         '{GROUPNAME}': groupName,
         '{TAG}': usertag,
         '{JAM}': wib,
         '{NAMAHARI}': harinya,
         '{TANGGAL}': hariini2,
-        '{SIMBOL}': listBody,
       });
 
       await lenwy.sendMessage(m.chat, { text: finalText, mentions: [m.sender] }, { quoted: m });

@@ -1,0 +1,1 @@
+Halo {TAG}, selamat datang di grup *{GROUPNAME}*

@@ -2,45 +2,30 @@ module.exports = {
   command: 'n',
   category: 'TOPUP',
   async execute(ctx) {
-    const { lenwy, m, sender, libs } = ctx;
-    const { fs, formatSaldo } = libs;
+    const { lenwy, m, libs } = ctx;
+    const { formatSaldo, topupHelper } = libs;
+    const { readPending, writePending } = topupHelper;
 
-let transactions = []
-  if (fs.existsSync('./project/database/processTopup.json')) {
-    transactions = JSON.parse(fs.readFileSync('./project/database/processTopup.json', 'utf8'))
-  }
+    const transactions = readPending();
+    const txIndex = transactions.findIndex(tx => tx.id === m.sender && tx.status === 'pending');
+    if (txIndex === -1) return m.reply('❌ Tidak ada transaksi pending.');
 
-  const transactionIndex = transactions.findIndex(tx =>
-    tx.id === m.sender &&
-    tx.status === 'pending'
-  )
+    const trx = transactions[txIndex];
+    transactions.splice(txIndex, 1);
+    writePending(transactions);
 
-  if (transactionIndex === -1) return m.reply('❌ Tidak ada transaksi pending.')
-
-  const trx = transactions[transactionIndex]
-  transactions.splice(transactionIndex, 1)
-  fs.writeFileSync('./project/database/processTopup.json', JSON.stringify(transactions, null, 2))
-  if (trx.key) {
-    try {
-      await lenwy.sendMessage(m.chat, { delete: trx.key })
-    } catch (error) {
-      console.log('Gagal menghapus pesan QR:', error)
+    if (trx.key) {
+      try {
+        await lenwy.sendMessage(m.chat, { delete: trx.key });
+      } catch {}
     }
-  }
-  if (trx.dari === 'deposit') {
-    return m.reply(`❌ Deposit dibatalkan
-> Nominal: ${formatSaldo(trx.harga)}`)
-  }
 
-  if (trx.dari === 'upgrade') {
-    return m.reply(`❌ Upgrade dibatalkan
-> Upgrade ke: ${trx.roleName}
-> Harga: ${formatSaldo(trx.harga)}`)
-  }
-
-  return m.reply(`❌ Transaksi dibatalkan
-> Item: ${trx.nama}
-> Kode: ${trx.item}
-> Harga: ${formatSaldo(trx.harga)}`)
+    if (trx.dari === 'deposit') {
+      return m.reply(`❌ Deposit dibatalkan\n> Nominal: ${formatSaldo(trx.harga)}`);
+    }
+    if (trx.dari === 'upgrade') {
+      return m.reply(`❌ Upgrade dibatalkan\n> Upgrade ke: ${trx.roleName}\n> Harga: ${formatSaldo(trx.harga)}`);
+    }
+    return m.reply(`❌ Transaksi dibatalkan\n> Item: ${trx.nama}\n> Kode: ${trx.item}\n> Harga: ${formatSaldo(trx.harga)}`);
   },
 };

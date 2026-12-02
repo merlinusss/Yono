@@ -2,22 +2,23 @@ module.exports = {
   command: 'saldo',
   category: 'TOPUP',
   async execute(ctx) {
-    const { m, sender, pushname, text, prefix, isGcTopup, libs } = ctx;
-    const { fs, formatSaldo } = libs;
+    const { m, pushname, text, prefix, isGcTopup, libs } = ctx;
+    const { formatSaldo, topupHelper } = libs;
+    const { readBuyers, findBuyerIndex, getRoleName } = topupHelper;
 
-if (!isGcTopup) return m.reply(`Group ini tidak terdaftar di group Topup`)
-  if (text) return
-  let filePathdataBuyer = JSON.parse(fs.readFileSync('./project/database/dataBuyerDigi.json', 'utf8'));
-  let dataUser = filePathdataBuyer.find(obj => obj.id === m.sender);
-  if (!dataUser) return m.reply(`Ketik ${prefix}daftar terlebih dahulu`)
-  let userRole = dataUser.role == "1" ? global.settings.roles.role1 :
-    dataUser.role == "2" ? global.settings.roles.role2 :
-    dataUser.role == "3" ? global.settings.roles.role3 : global.settings.roles.role4;
+    if (!isGcTopup) return m.reply('Group ini tidak terdaftar di group Topup.');
+    if (text) return;
 
-  m.reply(`[ Data Anda ]
+    const users = readBuyers();
+    const idx = findBuyerIndex(users, m.sender);
+    if (idx === -1) return m.reply(`Ketik ${prefix}daftar terlebih dahulu.`);
 
-> Nama: ${pushname}
-> Role: ${userRole}
-> Saldo: ${formatSaldo(dataUser.saldo)}`)
+    const dataUser = users[idx];
+    return m.reply(
+      `[ Data Anda ]\n\n` +
+      `> Nama: ${pushname}\n` +
+      `> Role: ${getRoleName(dataUser.role)}\n` +
+      `> Saldo: ${formatSaldo(dataUser.saldo)}`
+    );
   },
 };

@@ -90,6 +90,7 @@ const {
   cekOrderanDigi,
 } = require('./project/digiflazz');
 const { generateQris, checkQrisStatus, formatSaldo } = require('./project/paymentGateway.js');
+const topupHelper = require('./project/topupHelper');
 const { webpToMp4, imageToWebp, videoToWebp, writeExifImg, writeExifVid } = require('./library/exif');
 const { igdl } = require('btch-downloader');
 const { cekMl } = require('./library/mlRegi.js');
@@ -374,7 +375,6 @@ module.exports = lenwy = async (lenwy, m, chatUpdate, store) => {
           text_proses: '',
           text_done: '',
           text_list: '',
-          text_list_simbol: '',
           waktu_Open: '',
           waktu_Close: '',
         };
@@ -751,6 +751,7 @@ Ketik *nyerah* untuk menyerah`;
         generateQris,
         checkQrisStatus,
         formatSaldo,
+        topupHelper,
         webpToMp4,
         imageToWebp,
         videoToWebp,

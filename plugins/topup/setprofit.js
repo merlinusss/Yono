@@ -3,43 +3,45 @@ module.exports = {
   category: 'TOPUP',
   async execute(ctx) {
     const { m, args, text, command, prefix, isCreator, libs } = ctx;
-    const { fs } = libs;
+    const { readConfig, writeConfig } = libs.topupHelper;
 
-if (!isCreator) return;
-  if (!text) return m.reply(`Contoh: ${prefix + command} topup 7 5 2
+    if (!isCreator) return;
+    if (!text) {
+      return m.reply(
+        `Contoh: ${prefix + command} 7 5 2\n` +
+        `(atau ${prefix + command} topup 7 5 2)\n\n` +
+        `Note: 2 = 2% (urutan: role1, role2, role3)`
+      );
+    }
 
-Note:
-2 = 2%
-Format: ${prefix + command} jenis profit1 profit2 profit3`);
+    const offset = args[0]?.toLowerCase() === 'topup' ? 1 : 0;
+    const rawValues = [args[offset], args[offset + 1], args[offset + 2]];
+    if (rawValues.some(v => v === undefined || v === '')) {
+      return m.reply(`Semua 3 nilai profit harus diisi.\nContoh: ${prefix + command} 7 5 2`);
+    }
 
-  if (args[0] !== "topup" && args[0] !== "kebsos") return m.reply(`Masukkan profit apa yang mau di edit.
-> Contoh: ${prefix + command} topup 7 5 2
+    const parsed = rawValues.map(v => parseFloat(v));
+    if (parsed.some(v => isNaN(v) || v < 0)) {
+      return m.reply('❌ Semua nilai profit harus berupa angka valid >= 0.');
+    }
 
-Note:
-Hanya bisa ${prefix + command} topup atau ${prefix + command} kebsos`);
-  let rawData = fs.readFileSync('./project/database/config.json');
-  let profitData = JSON.parse(rawData);
-  if (!args[1] || !args[2] || !args[3]) return m.reply(`Semua nilai profit harus diisi.`);
+    const cfg = readConfig();
+    cfg.profit1Topup = parsed[0];
+    cfg.profit2Topup = parsed[1];
+    cfg.profit3Topup = parsed[2];
 
-  if (args[0] === "topup") {
-    profitData.profit1Topup = parseFloat(args[1]);
-    profitData.profit2Topup = parseFloat(args[2]);
-    profitData.profit3Topup = parseFloat(args[3]);
-  } else if (args[0] === "kebsos") {
-    profitData.profit1Kebsos = parseFloat(args[1]);
-    profitData.profit2Kebsos = parseFloat(args[2]);
-    profitData.profit3Kebsos = parseFloat(args[3]);
-  }
+    try {
+      writeConfig(cfg);
+    } catch {
+      return m.reply('❌ Gagal menyimpan perubahan.');
+    }
 
-  try {
-    fs.writeFileSync('./project/database/config.json', JSON.stringify(profitData, null, 2));
-  } catch (err) {
-    return m.reply('❌ Gagal menyimpan perubahan.');
-  }
-
-  m.reply(`Profit ${args[0]} berhasil diperbarui:
-${global.settings.roles.role1}: ${args[1]}%
-${global.settings.roles.role2}: ${args[2]}%
-${global.settings.roles.role3}: ${args[3]}%`);
+    const roles = global.settings?.roles || {};
+    return m.reply(
+      `Profit topup berhasil diperbarui:\n` +
+      `${roles.role1 || 'Bronze'}: ${parsed[0]}%\n` +
+      `${roles.role2 || 'Silver'}: ${parsed[1]}%\n` +
+      `${roles.role3 || 'Gold'}: ${parsed[2]}%`
+    );
   },
 };

@@ -28,6 +28,8 @@ const { imageToWebp, videoToWebp, writeExifImg, writeExifVid } = require('./libr
 const { smsg, getBuffer, getSizeMedia, sleep } = require('./library/myfunc');
 const roles = require('./library/roles');
 const { startHotReload } = require('./library/watcher');
+const { loadTemplate, applyTemplate } = require('./library/template');
+const { clearStalePending } = require('./project/topupHelper');
 
 function getTimeInfo() {
   const now = moment.tz('Asia/Jakarta');
@@ -88,6 +90,7 @@ global.loadDatabase = async function loadDatabase() {
   return global.db.data;
 };
 loadDatabase();
+clearStalePending();
 
 // Simpan database tiap 2 menit hanya jika ada perubahan data
 setInterval(() => {
@@ -319,29 +322,24 @@ async function connectToWhatsApp() {
       const { wlcm: isWelcomeEnabled, left: isLeftEnabled } = chatDb;
       const { wib, harinya, hariini2 } = getTimeInfo();
 
+      const defaultWel = loadTemplate('welcome', 'Halo {TAG}, selamat datang di grup *{GROUPNAME}*');
+      const defaultLeft = loadTemplate('left', 'Sampai jumpa, {TAG} telah meninggalkan grup.');
+      const welTpl = databasegc[id]?.text_welcome || defaultWel;
+      const leftTpl = databasegc[id]?.text_left || defaultLeft;
+
       for (const user of participants) {
         const usertag = `@${user.split('@')[0]}`;
         const tag = [user];
+        const replacers = {
+          '{GROUPNAME}': groupName,
+          '{TAG}': usertag,
+          '{JAM}': wib,
+          '{NAMAHARI}': harinya,
+          '{TANGGAL}': hariini2,
+        };
 
-        const replaceTpl = (text) =>
-          (text || '').replace(
-            /{GROUPNAME}|{TAG}|{JAM}|{NAMAHARI}|{TANGGAL}/g,
-            match =>
-              ({
-                '{GROUPNAME}': groupName,
-                '{TAG}': usertag,
-                '{JAM}': wib,
-                '{NAMAHARI}': harinya,
-                '{TANGGAL}': hariini2,
-              })[match]
-          );
-
-        const settextwel =
-          replaceTpl(databasegc[id]?.text_welcome) ||
-          `Halo ${usertag}, selamat datang di grup *${groupName}*`;
-        const settextleft =
-          replaceTpl(databasegc[id]?.text_left) ||
-          `Sampai jumpa, ${usertag} telah meninggalkan grup.`;
+        const settextwel = applyTemplate(welTpl, replacers);
+        const settextleft = applyTemplate(leftTpl, replacers);
 
         if (action === 'add') {
           if (isWelcomeEnabled) {

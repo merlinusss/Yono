@@ -1,202 +1,258 @@
+const MAX_ORDER_CHECKS = 40;
+const ORDER_CHECK_INTERVAL_MS = 7000;
+
+async function processSingleItem({
+  lenwy,
+  m,
+  txData,
+  refId,
+  orderIndex,
+  method,
+  orderDigi,
+  cekOrderanDigi,
+  formatSaldo,
+  sleep,
+  topupHelper,
+}) {
+  const { addBuyerSaldo, appendHistory } = topupHelper;
+
+  const refundItem = (reasonText) => {
+    const res = addBuyerSaldo(m.sender, txData.harga_satuan);
+    appendHistory({
+      type: 'order',
+      status: 'gagal',
+      method,
+      userId: m.sender,
+      refId,
+      sku: txData.item,
+      productName: txData.nama,
+      target: txData.tujuan,
+      harga: txData.harga_satuan,
+      modal: txData.modal_satuan || 0,
+      profit: 0,
+      note: reasonText,
+    });
+    if (res.ok) {
+      const label = method === 'qris' ? 'Dana QRIS masuk ke saldo' : 'Saldo di-refund';
+      return `${reasonText}\n✅ ${label} sebesar ${formatSaldo(txData.harga_satuan)} untuk transaksi ke-${orderIndex + 1}.`;
+    }
+    return `${reasonText}\n⚠️ Refund saldo gagal, hubungi Admin.`;
+  };
+
+  const orderResult = await orderDigi(txData.item, txData.tujuan, refId);
+  if (!orderResult?.data?.ref_id) {
+    const msg = refundItem(`❌ Gagal membuat pesanan ke-${orderIndex + 1} ke server.`);
+    await m.reply(msg);
+    return;
+  }
+
+  for (let attempt = 1; attempt <= MAX_ORDER_CHECKS; attempt++) {
+    await sleep(ORDER_CHECK_INTERVAL_MS);
+
+    const orderStatus = await cekOrderanDigi(refId, txData.item, txData.tujuan);
+    const statusStr = orderStatus?.data?.status;
+    const sn = orderStatus?.data?.sn || '-';
+
+    if (statusStr === 'Sukses') {
+      appendHistory({
+        type: 'order',
+        status: 'sukses',
+        method,
+        userId: m.sender,
+        refId,
+        sku: txData.item,
+        productName: txData.nama,
+        target: txData.tujuan,
+        sn,
+        harga: txData.harga_satuan,
+        modal: txData.modal_satuan || 0,
+        profit: txData.harga_satuan - Number(txData.modal_satuan || 0),
+      });
+
+      const msg =
+        `✅ Transaksi ke-${orderIndex + 1} Sukses @${m.sender.split('@')[0]}\n` +
+        `> Invoice: ${refId}\n` +
+        `> Item: ${txData.nama}\n` +
+        `> Kode: ${txData.item}\n` +
+        `> Tujuan: ${txData.tujuan}\n` +
+        `> Harga: ${formatSaldo(txData.harga_satuan)}\n` +
+        `> SN: ${sn}`;
+      await lenwy.sendMessage(m.chat, { text: msg, mentions: [m.sender] }, { quoted: m });
+      return;
+    }
+
+    if (!statusStr || statusStr === 'Pending') {
+      if (attempt >= MAX_ORDER_CHECKS) {
+        appendHistory({
+          type: 'order',
+          status: 'pending_manual',
+          method,
+          userId: m.sender,
+          refId,
+          sku: txData.item,
+          productName: txData.nama,
+          target: txData.tujuan,
+          harga: txData.harga_satuan,
+          modal: txData.modal_satuan || 0,
+          profit: 0,
+          note: 'Timeout cek status Digiflazz (masih Pending)',
+        });
+        await m.reply(
+          `⏳ Transaksi ke-${orderIndex + 1} (${refId}) masih berstatus Pending di server setelah 4.5 menit.\n` +
+          `Silakan cek berkala atau hubungi Admin dengan kode invoice *${refId}*.`
+        );
+        return;
+      }
+      continue;
+    }
+
+    const errInfo = orderStatus?.data?.message || 'Tidak ada informasi.';
+    const msg = refundItem(
+      `❌ Pesanan ke-${orderIndex + 1} gagal.\n> Status: ${statusStr}\n> Pesan: ${errInfo}`
+    );
+    await m.reply(msg);
+    return;
+  }
+}
+
 module.exports = {
   command: 'y',
   aliases: ['qris'],
   category: 'TOPUP',
   async execute(ctx) {
-    const { lenwy, m, from, sender, text, command, quoted, libs } = ctx;
-    const { fs, axios, color, sleep, orderDigi, cekOrderanDigi, generateQris, checkQrisStatus, formatSaldo } = libs;
+    const { lenwy, m, command, libs } = ctx;
+    const { sleep, orderDigi, cekOrderanDigi, formatSaldo, topupHelper } = libs;
+    const {
+      readBuyers,
+      findBuyerIndex,
+      addBuyerSaldo,
+      readConfig,
+      readPending,
+      writePending,
+      startAndPollQris,
+    } = topupHelper;
 
-let transactions = [];
-  if (fs.existsSync('./project/database/processTopup.json')) {
-    transactions = JSON.parse(fs.readFileSync('./project/database/processTopup.json', 'utf8'));
-  }
+    const transactions = readPending();
+    const txIndex = transactions.findIndex(
+      t => t.id === m.sender && t.status === 'pending' && t.dari === 'digiflazz'
+    );
+    if (txIndex === -1) return;
 
-  const transactionIndex = transactions.findIndex(t =>
-    t.id === m.sender &&
-    t.status === 'pending' &&
-    t.dari === 'digiflazz'
-  );
+    const transaction = transactions[txIndex];
+    const isQrisMethod = command === 'qris';
 
-  if (transactionIndex === -1) return;
-  const transaction = transactions[transactionIndex];
-  const isQrisMethod = command === 'qris';
-
-  if (isQrisMethod && transaction.isQris) return; 
-
-  let isPaid = false;
-
-  if (!isQrisMethod) {
-    const users = JSON.parse(fs.readFileSync('./project/database/dataBuyerDigi.json', 'utf8'));
-    const userIndex = users.findIndex(u => u.id === m.sender);
-    if (userIndex === -1) return m.reply(`User tidak ditemukan di database`);
-
-    if (users[userIndex].saldo < transaction.harga) {
-      return m.reply(`❌ Saldo tidak cukup.\n> Saldo Anda: ${formatSaldo(users[userIndex].saldo)}\n> Harga Total: ${formatSaldo(transaction.harga)}`);
+    if (transaction.isQris) {
+      if (!isQrisMethod) {
+        return m.reply('⚠️ Pembayaran QRIS sedang aktif untuk pesanan ini. Ketik *N* jika ingin membatalkan.');
+      }
+      return;
     }
 
-    users[userIndex].saldo -= transaction.harga;
-    fs.writeFileSync('./project/database/dataBuyerDigi.json', JSON.stringify(users, null, 2));
-    isPaid = true;
+    if (!isQrisMethod) {
+      const users = readBuyers();
+      const userIdx = findBuyerIndex(users, m.sender);
+      if (userIdx === -1) return m.reply('User tidak ditemukan di database.');
 
-  } else {
-    const projectconfig = JSON.parse(fs.readFileSync('./project/database/config.json', 'utf8'));
-    const data = await generateQris(transaction.harga, projectconfig.qrisPackage, 5);
-    
-    if (data.status !== 200) return m.reply(`Error saat generate QR\n${data.message}`);
-
-    const url1 = `https://larabert-qrgen.hf.space/v1/create-qr-code?size=500x500&style=1&color=1A1A2E&data=${encodeURIComponent(data.data.qr_string)}`;
-    const getImage = await axios.get(url1, { responseType: 'arraybuffer' });
-    const pay = Buffer.from(getImage.data, 'binary');
-    const transactionId = data.data.transactionId;
-
-    transactions[transactionIndex].isQris = true;
-    transactions[transactionIndex].qrisTransactionId = transactionId;
-    fs.writeFileSync('./project/database/processTopup.json', JSON.stringify(transactions, null, 2));
-
-    const teksnya = `‼ KONFIRMASI QRIS @${m.sender.split("@")[0]}
-> Nama Produk: ${transaction.nama}
-> Kode Produk: ${transaction.item}
-> Id: ${transaction.tujuan}
-> Nickname: ${transaction.username}
-> Jumlah Beli: ${transaction.qty}x
-> Total Harga: ${formatSaldo(transaction.harga)}
-
-Ketik N untuk batal`;
-
-    let { key } = await lenwy.sendMessage(m.chat, { image: pay, caption: teksnya, mentions: [m.sender] }, { quoted: m });
-
-    let statusPay = false;
-    let attempt = 0;
-    const maxAttempts = 18;
-
-    while (!statusPay) {
-      attempt++;
-      await sleep(15000);
-
-      let latestTransactions = [];
-      if (fs.existsSync('./project/database/processTopup.json')) {
-        latestTransactions = JSON.parse(fs.readFileSync('./project/database/processTopup.json', 'utf8'));
+      const deduct = addBuyerSaldo(m.sender, -transaction.harga);
+      if (!deduct.ok) {
+        return m.reply(
+          `❌ Saldo tidak cukup.\n` +
+          `> Saldo Anda: ${formatSaldo(deduct.saldo)}\n` +
+          `> Harga Total: ${formatSaldo(transaction.harga)}`
+        );
       }
+    } else {
+      transactions[txIndex].isQris = true;
+      writePending(transactions);
 
-      const latestIndex = latestTransactions.findIndex(t => t.id === m.sender && t.status === 'pending' && t.dari === 'digiflazz');
-      if (latestIndex === -1) break; 
+      const config = readConfig();
+      const caption =
+        `‼ KONFIRMASI QRIS @${m.sender.split('@')[0]}\n` +
+        `> Nama Produk: ${transaction.nama}\n` +
+        `> Kode Produk: ${transaction.item}\n` +
+        `> Id: ${transaction.tujuan}\n` +
+        `> Nickname: ${transaction.username}\n` +
+        `> Jumlah Beli: ${transaction.qty}x\n` +
+        `> Total Harga: ${formatSaldo(transaction.harga)}\n\n` +
+        `Ketik N untuk batal`;
 
-      if (attempt >= maxAttempts) {
-        latestTransactions.splice(latestIndex, 1);
-        fs.writeFileSync('./project/database/processTopup.json', JSON.stringify(latestTransactions, null, 2));
-        try { await lenwy.sendMessage(m.chat, { delete: key }); } catch {}
-        return m.reply('❌ Pemesanan telah melewati batas waktu');
-      }
+      const qrisRes = await startAndPollQris({
+        lenwy,
+        m,
+        amount: transaction.harga,
+        packageId: config.qrisPackage,
+        expiredMinutes: 5,
+        caption,
+        pendingEntry: {},
+        updateExistingIndex: txIndex,
+      });
 
-      try {
-        let res = await checkQrisStatus(transactionId);
-        if (res.status === 200 && res.data.status === 'paid') {
-          try { await lenwy.sendMessage(m.chat, { delete: key }); } catch {}
-          m.reply(`Pembayaran QRIS terdeteksi.`);
-          isPaid = true;
-          statusPay = true;
+      if (qrisRes.status === 'error') {
+        const latest = readPending();
+        const curIdx = latest.findIndex(
+          t => t.id === m.sender && t.orderId === transaction.orderId && t.status === 'pending'
+        );
+        if (curIdx !== -1) {
+          latest[curIdx].isQris = false;
+          writePending(latest);
         }
-      } catch (error) {
-        console.log('Error Cek QRIS:', error);
-        latestTransactions.splice(latestIndex, 1);
-        fs.writeFileSync('./project/database/processTopup.json', JSON.stringify(latestTransactions, null, 2));
-        try { await lenwy.sendMessage(m.chat, { delete: key }); } catch {}
-        return m.reply('Ada kendala pada server QRIS, pesanan dibatalkan.\nSilakan lakukan pembelian ulang');
+        return m.reply(`❌ ${qrisRes.message}`);
       }
+      if (qrisRes.status === 'cancelled') return;
+      if (qrisRes.status === 'expired') {
+        return m.reply('❌ Pemesanan telah melewati batas waktu pembayaran QRIS.');
+      }
+      await m.reply('Pembayaran QRIS terdeteksi.');
     }
-  }
 
-  if (isPaid) {
-    let activeTransactions = JSON.parse(fs.readFileSync('./project/database/processTopup.json', 'utf8'));
-    let activeIndex = activeTransactions.findIndex(t => t.id === m.sender && t.dari === 'digiflazz');
-    
-    if (activeIndex === -1) return; 
-    
-    activeTransactions[activeIndex].status = 'Processing';
-    fs.writeFileSync('./project/database/processTopup.json', JSON.stringify(activeTransactions, null, 2));
-    
-    let txData = activeTransactions[activeIndex];
-    let successesCount = 0; 
-    let intervals = {}; 
-    
-    m.reply(`Memproses pesanan anda ke server sebanyak ${txData.qty}x...`);
+    const activeList = readPending();
+    const activeIdx = activeList.findIndex(
+      t =>
+        t.id === m.sender &&
+        t.dari === 'digiflazz' &&
+        (transaction.orderId ? t.orderId === transaction.orderId : true)
+    );
+    if (activeIdx === -1) return;
 
+    activeList[activeIdx].status = 'Processing';
+    writePending(activeList);
+
+    const txData = activeList[activeIdx];
+    const method = isQrisMethod ? 'qris' : 'saldo';
+    await m.reply(`Memproses pesanan anda ke server sebanyak ${txData.qty}x...`);
+
+    const tasks = [];
     for (let i = 0; i < txData.qty; i++) {
-      let currentRefId = txData.ref_ids[i];
-      if (i > 0) await sleep(2000); 
-
-      const orderResult = await orderDigi(txData.item, txData.tujuan, currentRefId);
-
-      if (!orderResult?.data?.ref_id) {
-        m.reply(`❌ Gagal membuat pesanan ke-${i + 1} ke server. Tag Admin`);
-        if (!isQrisMethod) {
-          let users = JSON.parse(fs.readFileSync('./project/database/dataBuyerDigi.json', 'utf8'));
-          let userIndex = users.findIndex(u => u.id === m.sender);
-          if (userIndex !== -1) {
-            users[userIndex].saldo += txData.harga_satuan;
-            fs.writeFileSync('./project/database/dataBuyerDigi.json', JSON.stringify(users, null, 2));
-            m.reply(`✅ Saldo di-refund sebesar ${formatSaldo(txData.harga_satuan)} untuk transaksi ke-${i + 1}`);
-          }
-        }
-        
-        successesCount++;
-        if (successesCount === txData.qty) {
-          let fTx = JSON.parse(fs.readFileSync('./project/database/processTopup.json', 'utf8'));
-          let idx = fTx.findIndex(t => t.id === m.sender && t.dari === 'digiflazz');
-          if (idx !== -1) { fTx.splice(idx, 1); fs.writeFileSync('./project/database/processTopup.json', JSON.stringify(fTx, null, 2)); }
-        }
-        continue; 
-      }
-
-      const checkStatusOrder = async (refId, orderIndex) => {
-        const orderStatus = await cekOrderanDigi(refId, txData.item, txData.tujuan);
-        const SN = orderStatus?.data?.sn || '-';
-
-        if (orderStatus?.data?.status === 'Sukses') {
-          clearInterval(intervals[refId]); 
-          let msg = `✅ Transaksi ke-${orderIndex + 1} Sukses @${m.sender.split("@")[0]}
-> Invoice: ${refId}
-> Item: ${txData.nama}
-> Kode: ${txData.item}
-> Tujuan: ${txData.tujuan}
-> Harga: ${formatSaldo(txData.harga_satuan)}
-> SN: ${SN}`;
-          
-          await lenwy.sendMessage(m.chat, { text: msg, mentions: [m.sender] }, { quoted: m });
-          
-          successesCount++;
-          if (successesCount === txData.qty) {
-            let fTx = JSON.parse(fs.readFileSync('./project/database/processTopup.json', 'utf8'));
-            let idx = fTx.findIndex(t => t.id === m.sender && t.dari === 'digiflazz');
-            if (idx !== -1) { fTx.splice(idx, 1); fs.writeFileSync('./project/database/processTopup.json', JSON.stringify(fTx, null, 2)); }
-          }
-        } else if (orderStatus?.data?.status === 'Pending') {
-          console.log(`Status transaksi ke-${orderIndex + 1} (${refId}) masih pending...`);
-        } else {
-          clearInterval(intervals[refId]); 
-          m.reply(`❌ Pesanan ke-${orderIndex + 1} gagal. Tag Admin\n> Status: ${orderStatus?.data?.status || '-'}\n> Pesan: ${orderStatus?.data?.message || 'Tidak ada informasi.'}`);
-          
-          if (!isQrisMethod) {
-            let users = JSON.parse(fs.readFileSync('./project/database/dataBuyerDigi.json', 'utf8'));
-            let userIndex = users.findIndex(u => u.id === m.sender);
-            if (userIndex !== -1) {
-              users[userIndex].saldo += txData.harga_satuan;
-              fs.writeFileSync('./project/database/dataBuyerDigi.json', JSON.stringify(users, null, 2));
-              m.reply(`✅ Saldo di-refund sebesar ${formatSaldo(txData.harga_satuan)} untuk transaksi ke-${orderIndex + 1}`);
-            }
-          }
-          
-          successesCount++;
-          if (successesCount === txData.qty) {
-            let fTx = JSON.parse(fs.readFileSync('./project/database/processTopup.json', 'utf8'));
-            let idx = fTx.findIndex(t => t.id === m.sender && t.dari === 'digiflazz');
-            if (idx !== -1) { fTx.splice(idx, 1); fs.writeFileSync('./project/database/processTopup.json', JSON.stringify(fTx, null, 2)); }
-          }
-        }
-      };
-
-      intervals[currentRefId] = setInterval(() => checkStatusOrder(currentRefId, i), 7000);
+      if (i > 0) await sleep(2000);
+      tasks.push(
+        processSingleItem({
+          lenwy,
+          m,
+          txData,
+          refId: txData.ref_ids[i],
+          orderIndex: i,
+          method,
+          orderDigi,
+          cekOrderanDigi,
+          formatSaldo,
+          sleep,
+          topupHelper,
+        })
+      );
     }
-  }
+
+    await Promise.allSettled(tasks);
+
+    const remaining = readPending();
+    const doneIdx = remaining.findIndex(
+      t =>
+        t.id === m.sender &&
+        t.dari === 'digiflazz' &&
+        (txData.orderId ? t.orderId === txData.orderId : t.status === 'Processing')
+    );
+    if (doneIdx !== -1) {
+      remaining.splice(doneIdx, 1);
+      writePending(remaining);
+    }
   },
 };

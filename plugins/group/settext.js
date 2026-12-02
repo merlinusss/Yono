@@ -8,30 +8,23 @@ const TARGETS = {
     label: 'List produk',
     dbKey: 'text_list',
     templateFile: 'list',
-    fallback: 'Halo {TAG}\n\n{SIMBOL}',
+    fallback: 'Halo {TAG}\n\n▸ {NO}. *{ITEM}*',
+    validate: (val) =>
+      /\{(ITEM|KEY)(?:_UPPER|_LOWER)?\}/i.test(val)
+        ? null
+        : '❌ Teks list wajib memuat baris {ITEM} (atau {ITEM_UPPER} / {ITEM_LOWER}) agar daftar produk muncul.',
     placeholders: [
+      ['{ITEM}', 'Nama produk (baris yang memuat ini otomatis diulang untuk tiap produk)'],
+      ['{ITEM_UPPER}', 'Nama produk HURUF BESAR SEMUA'],
+      ['{ITEM_LOWER}', 'Nama produk huruf kecil semua'],
+      ['{NO}', 'Nomor urut produk (1, 2, 3, ...)'],
       ['{GROUPNAME}', 'Nama grup'],
       ['{TAG}', 'Tag pengirim'],
       ['{JAM}', 'Jam sekarang (WIB)'],
       ['{NAMAHARI}', 'Nama hari'],
       ['{TANGGAL}', 'Tanggal lengkap'],
-      ['{SIMBOL}', 'Daftar seluruh item list (wajib ada)'],
-      ['@ITEM = ...', 'Opsional di baris atas sebelum --- (pakai {KEY}, {KEY_UPPER}, {KEY_LOWER}, {NO})'],
     ],
-    example: '@ITEM = ▸ {NO}. *{KEY_UPPER}*\n---\nDaftar menu {GROUPNAME}\nHalo {TAG}\n{NAMAHARI}, {TANGGAL} ({JAM} WIB)\n\n{SIMBOL}',
-  },
-  simbol: {
-    label: 'Simbol item list',
-    dbKey: 'text_list_simbol',
-    templateFile: null,
-    fallback: '    ⋆˙⟡ ',
-    placeholders: [
-      ['{KEY}', 'Nama item asli (opsional; jika kosong otomatis jadi "<simbol> *{KEY}*")'],
-      ['{KEY_UPPER}', 'Nama item HURUF BESAR SEMUA'],
-      ['{KEY_LOWER}', 'Nama item huruf kecil semua'],
-      ['{NO}', 'Nomor urut item (1, 2, 3, ...)'],
-    ],
-    example: '▸ {NO}. *{KEY_UPPER}*',
+    example: 'Daftar Produk *{GROUPNAME}*\nHalo {TAG} ({JAM} WIB)\n\n▸ {NO}. *{ITEM}*\n\nKetik nama produk untuk melihat detail.',
   },
   proses: {
     label: 'Pesan proses',
@@ -102,6 +95,34 @@ const TARGETS = {
       ['{TANGGAL}', 'Tanggal lengkap'],
     ],
     example: 'Grup {GROUPNAME} dibuka oleh {TAG}\n{NAMAHARI}, {TANGGAL} ({JAM} WIB)',
+  },
+  welcome: {
+    label: 'Pesan welcome',
+    dbKey: 'text_welcome',
+    templateFile: 'welcome',
+    fallback: 'Halo {TAG}, selamat datang di grup *{GROUPNAME}*',
+    placeholders: [
+      ['{GROUPNAME}', 'Nama grup'],
+      ['{TAG}', 'Tag anggota baru'],
+      ['{JAM}', 'Jam sekarang (WIB)'],
+      ['{NAMAHARI}', 'Nama hari'],
+      ['{TANGGAL}', 'Tanggal lengkap'],
+    ],
+    example: 'Halo {TAG}, selamat datang di {GROUPNAME}\n{NAMAHARI}, {TANGGAL} ({JAM} WIB)',
+  },
+  left: {
+    label: 'Pesan left',
+    dbKey: 'text_left',
+    templateFile: 'left',
+    fallback: 'Sampai jumpa, {TAG} telah meninggalkan grup.',
+    placeholders: [
+      ['{GROUPNAME}', 'Nama grup'],
+      ['{TAG}', 'Tag anggota yang keluar'],
+      ['{JAM}', 'Jam sekarang (WIB)'],
+      ['{NAMAHARI}', 'Nama hari'],
+      ['{TANGGAL}', 'Tanggal lengkap'],
+    ],
+    example: 'Sampai jumpa {TAG} dari grup {GROUPNAME}\n{NAMAHARI}, {TANGGAL} ({JAM} WIB)',
   },
   menu: {
     label: 'Header menu (owner)',
@@ -196,6 +217,9 @@ module.exports = {
         );
       }
 
+      const errMsg = cfg.validate?.(newBody);
+      if (errMsg) return m.reply(errMsg);
+
       saveTemplate(cfg.templateFile, newBody);
       return react('👍');
     }
@@ -224,6 +248,9 @@ module.exports = {
       saveGroupDb();
       return react('👍');
     }
+
+    const errMsg = cfg.validate?.(restAfterFirst);
+    if (errMsg) return m.reply(errMsg);
 
     global.datagc[m.chat][cfg.dbKey] = restAfterFirst;
     saveGroupDb();
