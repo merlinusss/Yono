@@ -4,7 +4,7 @@ module.exports = {
   async execute(ctx) {
     const { lenwy, m, text, isBan, mess, quoted, LenwyLD } = ctx;
 
-if (isBan) return m.reply(mess.ban);
+ if (isBan) return m.reply(mess.ban);
  if (!text) return m.reply(`*Mau Dengerin Lagu Apa?*`);
  LenwyLD();
  try {
