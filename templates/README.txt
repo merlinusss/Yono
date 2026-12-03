@@ -1,7 +1,7 @@
 === PANDUAN EDIT TEMPLATE TEKS PERMANEN ===
 
-Cukup edit file .txt di folder ini lalu SIMPAN (tidak perlu restart bot)
-Perubahan akan otomatis menjadi teks bawaan baru untuk semua grup yang belum di-custom lewat command settext
+Cukup edit file .txt di folder ini lalu SIMPAN (tidak perlu restart bot).
+Perubahan akan otomatis menjadi teks bawaan baru untuk semua grup yang belum di-custom lewat command settext.
 
 Daftar File:
 - menu.txt    -> Tampilan & simbol command "menu"
