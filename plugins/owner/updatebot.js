@@ -64,12 +64,12 @@ function isTemplatePath(normPath) {
   return normPath.startsWith('templates/') && !normPath.endsWith('.bak');
 }
 
-function isProtectedPath(filePath, forcedTemplates = new Set(), forceAllTemplates = false) {
+function isProtectedPath(filePath, forcedTemplates = new Set()) {
   const norm = normalizePath(filePath);
   if (PROTECTED_EXACT.has(norm)) return true;
   if (PROTECTED_PREFIXES.some(p => norm.startsWith(p))) return true;
-  // templates/* tidak ditimpa jika sudah ada di buyer, kecuali masuk forcedTemplates atau --force-template
-  if (isTemplatePath(norm) && !forceAllTemplates && !forcedTemplates.has(norm.toLowerCase())) {
+  // templates/* tidak ditimpa jika sudah ada di buyer, kecuali masuk forcedTemplates
+  if (isTemplatePath(norm) && !forcedTemplates.has(norm.toLowerCase())) {
     if (fs.existsSync(path.join(process.cwd(), norm))) return true;
   }
   return false;
@@ -148,10 +148,10 @@ function parseSelectedIndices(argStr, maxLen) {
   return [...new Set(nums)];
 }
 
-async function applySingleFile(pending, f, forcedTemplates, manualForceTemplate) {
+async function applySingleFile(pending, f, forcedTemplates) {
   const filePath = f.filename;
   const norm = normalizePath(filePath);
-  if (isProtectedPath(norm, forcedTemplates, manualForceTemplate)) {
+  if (isProtectedPath(norm, forcedTemplates)) {
     return { status: 'skipped', label: `${filePath} (diproteksi)` };
   }
 
@@ -206,9 +206,7 @@ async function handleConfirmUpdate({ m, args, command, prefix, reloadPlugins }, 
     return m.reply(`⚠️ Sesi konfirmasi tidak ada atau sudah lewat 2 menit.\nKetik *${prefix + command}* terlebih dahulu untuk cek update.`);
   }
 
-  const rawArgs = args.slice(1);
-  const manualForceTemplate = rawArgs.some(a => a.toLowerCase() === '--force-template');
-  const selectionArg = rawArgs.filter(a => a.toLowerCase() !== '--force-template').join(' ').trim();
+  const selectionArg = args.slice(1).join(' ').trim();
   const forcedTemplates = new Set(pending.forcedTemplates || []);
 
   let chosenFiles = [...pending.files];
@@ -223,10 +221,6 @@ async function handleConfirmUpdate({ m, args, command, prefix, reloadPlugins }, 
     isPartial = chosenFiles.length < pending.files.length;
   }
 
-  if (manualForceTemplate && Array.isArray(pending.skippedTemplateFiles) && pending.skippedTemplateFiles.length > 0) {
-    chosenFiles.push(...pending.skippedTemplateFiles);
-  }
-
   pendingUpdates.delete(senderKey);
   await react('⏳');
 
@@ -239,7 +233,7 @@ async function handleConfirmUpdate({ m, args, command, prefix, reloadPlugins }, 
   try {
     global.__suppressWatcher = true;
     for (const f of chosenFiles) {
-      const res = await applySingleFile(pending, f, forcedTemplates, manualForceTemplate);
+      const res = await applySingleFile(pending, f, forcedTemplates);
       if (res.status === 'skipped') {
         skipped.push(res.label);
         continue;
@@ -269,9 +263,6 @@ async function handleConfirmUpdate({ m, args, command, prefix, reloadPlugins }, 
     }
     if (skipped.length > 0) {
       report += `\nDilewati (${skipped.length}):\n${skipped.map(x => `- ${x}`).join('\n')}\n`;
-    }
-    if (!manualForceTemplate && Array.isArray(pending.skippedTemplateFiles) && pending.skippedTemplateFiles.length > 0) {
-      report += `\nTemplate berubah di GitHub (dilewati): ${pending.skippedTemplateFiles.map(f => f.filename).join(', ')}\n`;
     }
     if (packageChanged) {
       report += `\nCatatan: package.json berubah, jalankan npm install jika ada dependensi baru.`;
@@ -308,14 +299,10 @@ async function handleCheckPreview({ m, command, prefix }, react, senderKey, cfg)
     const forcedTemplates = parseForcedTemplates(newCommits);
     const mandatoryFiles = [];
     const otherFiles = [];
-    const skippedTemplateFiles = [];
 
     for (const f of changedFiles) {
       const norm = normalizePath(f.filename);
-      if (isProtectedPath(norm, forcedTemplates)) {
-        if (isTemplatePath(norm)) skippedTemplateFiles.push(f);
-        continue;
-      }
+      if (isProtectedPath(norm, forcedTemplates)) continue;
       if (isTemplatePath(norm) && forcedTemplates.has(norm.toLowerCase())) {
         mandatoryFiles.push({ ...f, _mandatory: true });
       } else {
@@ -326,33 +313,14 @@ async function handleCheckPreview({ m, command, prefix }, react, senderKey, cfg)
     const selectableFiles = [...mandatoryFiles, ...otherFiles];
 
     if (selectableFiles.length === 0) {
-      if (skippedTemplateFiles.length === 0) {
-        saveLocalVersion(latestSha, cfg.branch);
-        return m.reply(`Tidak ada file kode yang perlu diperbarui. Versi disinkronkan ke ${latestSha.slice(0, 7)}.`);
-      }
-
-      pendingUpdates.set(senderKey, {
-        ...cfg,
-        latestSha,
-        files: [],
-        skippedTemplateFiles,
-        forcedTemplates: [...forcedTemplates],
-        expiresAt: Date.now() + CONFIRM_TTL_MS,
-      });
       saveLocalVersion(latestSha, cfg.branch);
-      return m.reply(
-        `Tidak ada file kode yang perlu diperbarui. Versi disinkronkan ke ${latestSha.slice(0, 7)}.\n\n` +
-        `Template berubah di GitHub tapi dilewati (sudah ada di lokal):\n` +
-        `${skippedTemplateFiles.map(f => `- ${f.filename}`).join('\n')}\n\n` +
-        `Ketik *${prefix + command} confirm --force-template* dalam 2 menit jika ingin menimpa dan backup ke .bak.`
-      );
+      return m.reply(`Tidak ada file kode yang perlu diperbarui. Versi disinkronkan ke ${latestSha.slice(0, 7)}.`);
     }
 
     pendingUpdates.set(senderKey, {
       ...cfg,
       latestSha,
       files: selectableFiles,
-      skippedTemplateFiles,
       forcedTemplates: [...forcedTemplates],
       expiresAt: Date.now() + CONFIRM_TTL_MS,
     });
@@ -374,17 +342,10 @@ async function handleCheckPreview({ m, command, prefix }, react, senderKey, cfg)
     let msg = `Update tersedia (${localVer.sha ? localVer.sha.slice(0, 7) : 'baru'} -> ${latestSha.slice(0, 7)})\n\n`;
     msg += `Perubahan terbaru:\n${commitList}\n\n`;
     msg += `File berubah (${selectableFiles.length}):\n${fileList}\n`;
-    if (skippedTemplateFiles.length > 0) {
-      msg += `\nTemplate berubah di GitHub (dilewati otomatis):\n${skippedTemplateFiles.map(f => `- ${f.filename}`).join('\n')}\n`;
-      msg += `Tambah --force-template saat confirm jika ingin menimpa & backup .bak.\n`;
-    }
     if (hasPkg) msg += `\nCatatan: package.json ikut berubah.\n`;
     msg += `\nKonfirmasi berlaku 2 menit:\n`;
     msg += `- ${prefix + command} confirm (update semua)\n`;
     msg += `- ${prefix + command} confirm 1,2 (pilih nomor)\n`;
-    if (skippedTemplateFiles.length > 0) {
-      msg += `- ${prefix + command} confirm --force-template (termasuk timpa template)\n`;
-    }
     msg += `- ${prefix + command} cancel (batal)`;
 
     return m.reply(msg);
