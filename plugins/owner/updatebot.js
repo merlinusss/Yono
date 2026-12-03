@@ -39,12 +39,39 @@ function getUpdaterConfig() {
   };
 }
 
-function isProtectedPath(filePath) {
-  const norm = filePath.replace(/\\/g, '/').replace(/^\/+/, '');
+function normalizePath(filePath) {
+  return String(filePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
+function parseForcedTemplates(commits = []) {
+  const forced = new Set();
+  const re = /\[force-template=([^\]]*)\]/gi;
+  for (const c of commits) {
+    const msg = c.message || '';
+    let match;
+    while ((match = re.exec(msg)) !== null) {
+      for (const rawName of match[1].split(',')) {
+        const cleaned = normalizePath(rawName.trim()).replace(/^templates\//i, '');
+        if (!cleaned || cleaned.endsWith('.bak')) continue;
+        forced.add(`templates/${cleaned}`.toLowerCase());
+      }
+    }
+  }
+  return forced;
+}
+
+function isTemplatePath(normPath) {
+  return normPath.startsWith('templates/') && !normPath.endsWith('.bak');
+}
+
+function isProtectedPath(filePath, forcedTemplates = new Set(), forceAllTemplates = false) {
+  const norm = normalizePath(filePath);
   if (PROTECTED_EXACT.has(norm)) return true;
   if (PROTECTED_PREFIXES.some(p => norm.startsWith(p))) return true;
-  // templates/*.txt tidak ditimpa jika sudah ada di buyer (hanya boleh tambah file baru)
-  if (norm.startsWith('templates/') && fs.existsSync(path.join(process.cwd(), norm))) return true;
+  // templates/* tidak ditimpa jika sudah ada di buyer, kecuali masuk forcedTemplates atau --force-template
+  if (isTemplatePath(norm) && !forceAllTemplates && !forcedTemplates.has(norm.toLowerCase())) {
+    if (fs.existsSync(path.join(process.cwd(), norm))) return true;
+  }
   return false;
 }
 
@@ -121,186 +148,270 @@ function parseSelectedIndices(argStr, maxLen) {
   return [...new Set(nums)];
 }
 
-module.exports = {
-  command: 'updatebot',
-  aliases: ['cekupdate'],
-  category: 'OWNER',
-  async execute(ctx) {
-    const { lenwy, m, args, command, prefix, isCreator, mess, reloadPlugins } = ctx;
-    if (!isCreator) return m.reply(mess.owner);
+async function applySingleFile(pending, f, forcedTemplates, manualForceTemplate) {
+  const filePath = f.filename;
+  const norm = normalizePath(filePath);
+  if (isProtectedPath(norm, forcedTemplates, manualForceTemplate)) {
+    return { status: 'skipped', label: `${filePath} (diproteksi)` };
+  }
 
-    const react = (emoji) => lenwy.sendMessage(m.chat, { react: { text: emoji, key: m.key } });
-    const senderKey = m.sender;
-    const sub = (args[0] || '').toLowerCase();
-    const cfg = getUpdaterConfig();
-    const { branch } = cfg;
+  const absPath = path.join(process.cwd(), filePath);
+  let backupNote = null;
 
-    if (sub === 'cancel') {
-      if (pendingUpdates.delete(senderKey)) {
-        return react('✅');
-      }
-      return react('❌');
-    }
+  if (isTemplatePath(norm) && fs.existsSync(absPath)) {
+    fs.copyFileSync(absPath, `${absPath}.bak`);
+    backupNote = `${filePath} -> ${filePath}.bak`;
+  }
 
-    if (sub === 'confirm') {
-      const pending = pendingUpdates.get(senderKey);
-      if (!pending || Date.now() > pending.expiresAt) {
-        pendingUpdates.delete(senderKey);
-        return m.reply(`⚠️ Sesi konfirmasi tidak ada atau sudah lewat 2 menit.\nKetik *${prefix + command}* terlebih dahulu untuk cek update.`);
-      }
-
-      const selectionArg = args.slice(1).join(' ').trim();
-      let chosenFiles = pending.files;
-      let isPartial = false;
-
-      if (selectionArg && selectionArg.toLowerCase() !== 'all') {
-        const indices = parseSelectedIndices(selectionArg, pending.files.length);
-        if (indices.length === 0) {
-          return m.reply(`⚠️ Nomor file tidak valid.\nContoh: *${prefix + command} confirm 1,2* atau *${prefix + command} confirm* untuk semua.`);
-        }
-        chosenFiles = indices.map(i => pending.files[i - 1]);
-        isPartial = chosenFiles.length < pending.files.length;
-      }
-
-      pendingUpdates.delete(senderKey);
-      await react('⏳');
-
-      const applied = [];
-      const skipped = [];
-      let packageChanged = false;
-      let indexChanged = false;
-
-      try {
-        global.__suppressWatcher = true;
-        for (const f of chosenFiles) {
-          const filePath = f.filename;
-          if (isProtectedPath(filePath)) {
-            skipped.push(`${filePath} (diproteksi)`);
-            continue;
-          }
-
-          const absPath = path.join(process.cwd(), filePath);
-
-          if (f.status === 'removed') {
-            if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
-            try {
-              delete require.cache[require.resolve(absPath)];
-            } catch {}
-            applied.push(`[Hapus] ${filePath}`);
-            continue;
-          }
-
-          const buf = await downloadFileFromServer(pending, pending.latestSha, filePath);
-          const dir = path.dirname(absPath);
-          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-
-          if (filePath === 'len.js') {
-            const merged = mergeLenJs(buf.toString('utf8'));
-            fs.writeFileSync(absPath, merged, 'utf8');
-          } else {
-            fs.writeFileSync(absPath, buf);
-          }
-
-          // Bersihkan cache module selain index.js agar langsung aktif tanpa mematikan bot
-          if (filePath !== 'index.js' && filePath.endsWith('.js')) {
-            try {
-              const resolved = require.resolve(absPath);
-              delete require.cache[resolved];
-              if (filePath === 'len.js') require(resolved);
-            } catch {}
-          }
-
-          applied.push(`[${statusBadge(f.status)}] ${filePath}`);
-          if (filePath === 'package.json') packageChanged = true;
-          if (filePath === 'index.js') indexChanged = true;
-        }
-
-        // Bersihkan juga cache lenwy.js agar perubahan library/ atau len.js langsung terbaca
-        try {
-          delete require.cache[require.resolve(path.join(process.cwd(), 'lenwy.js'))];
-        } catch {}
-        if (typeof reloadPlugins === 'function') reloadPlugins();
-
-        if (!isPartial) {
-          saveLocalVersion(pending.latestSha, pending.branch);
-        }
-
-        let report = `Update selesai (${pending.latestSha.slice(0, 7)})${isPartial ? ' [parsial]' : ''}\n`;
-        if (applied.length > 0) {
-          report += `\nDiterapkan (${applied.length}):\n${applied.map(x => `- ${x}`).join('\n')}\n`;
-        }
-        if (skipped.length > 0) {
-          report += `\nDilewati (${skipped.length}):\n${skipped.map(x => `- ${x}`).join('\n')}\n`;
-        }
-        if (packageChanged) {
-          report += `\nCatatan: package.json berubah, jalankan npm install jika ada dependensi baru.`;
-        }
-        if (indexChanged) {
-          report += `\nCatatan: index.js diperbarui, silakan restart bot jika ingin memuat ulang koneksi utama.`;
-        }
-
-        await m.reply(report.trim());
-      } catch (err) {
-        console.error('[updatebot]', err);
-        return m.reply(`❌ Gagal menerapkan update:\n${err.message}`);
-      } finally {
-        setTimeout(() => {
-          global.__suppressWatcher = false;
-        }, 600);
-      }
-      return;
-    }
-
-    // ─── STEP 1: CHECK & PREVIEW ───
-    await react('🔍');
+  if (f.status === 'removed') {
+    if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
     try {
-      const localVer = readLocalVersion();
-      const { latestSha, newCommits, changedFiles } = await checkUpdatesFromServer(cfg, localVer.sha);
+      delete require.cache[require.resolve(absPath)];
+    } catch {}
+    return { status: 'applied', label: `[Hapus] ${filePath}`, backupNote };
+  }
 
-      if (localVer.sha && localVer.sha === latestSha) {
-        const latestMsg = newCommits[0]?.message?.split('\n')[0] || '-';
-        return m.reply(
-          `Bot sudah di versi terbaru (${latestSha.slice(0, 7)}).\n` +
-          `Commit terakhir: ${latestMsg}`
-        );
+  const buf = await downloadFileFromServer(pending, pending.latestSha, filePath);
+  const dir = path.dirname(absPath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+  if (filePath === 'len.js') {
+    fs.writeFileSync(absPath, mergeLenJs(buf.toString('utf8')), 'utf8');
+  } else {
+    fs.writeFileSync(absPath, buf);
+  }
+
+  // Bersihkan cache module selain index.js agar langsung aktif tanpa mematikan bot
+  if (filePath !== 'index.js' && filePath.endsWith('.js')) {
+    try {
+      const resolved = require.resolve(absPath);
+      delete require.cache[resolved];
+      if (filePath === 'len.js') require(resolved);
+    } catch {}
+  }
+
+  return {
+    status: 'applied',
+    label: `[${statusBadge(f.status)}] ${filePath}`,
+    backupNote,
+    packageChanged: filePath === 'package.json',
+    indexChanged: filePath === 'index.js',
+  };
+}
+
+async function handleConfirmUpdate({ m, args, command, prefix, reloadPlugins }, react, senderKey) {
+  const pending = pendingUpdates.get(senderKey);
+  if (!pending || Date.now() > pending.expiresAt) {
+    pendingUpdates.delete(senderKey);
+    return m.reply(`⚠️ Sesi konfirmasi tidak ada atau sudah lewat 2 menit.\nKetik *${prefix + command}* terlebih dahulu untuk cek update.`);
+  }
+
+  const rawArgs = args.slice(1);
+  const manualForceTemplate = rawArgs.some(a => a.toLowerCase() === '--force-template');
+  const selectionArg = rawArgs.filter(a => a.toLowerCase() !== '--force-template').join(' ').trim();
+  const forcedTemplates = new Set(pending.forcedTemplates || []);
+
+  let chosenFiles = [...pending.files];
+  let isPartial = false;
+
+  if (selectionArg && selectionArg.toLowerCase() !== 'all') {
+    const indices = parseSelectedIndices(selectionArg, pending.files.length);
+    if (indices.length === 0) {
+      return m.reply(`⚠️ Nomor file tidak valid.\nContoh: *${prefix + command} confirm 1,2* atau *${prefix + command} confirm* untuk semua.`);
+    }
+    chosenFiles = indices.map(i => pending.files[i - 1]);
+    isPartial = chosenFiles.length < pending.files.length;
+  }
+
+  if (manualForceTemplate && Array.isArray(pending.skippedTemplateFiles) && pending.skippedTemplateFiles.length > 0) {
+    chosenFiles.push(...pending.skippedTemplateFiles);
+  }
+
+  pendingUpdates.delete(senderKey);
+  await react('⏳');
+
+  const applied = [];
+  const skipped = [];
+  const backedUp = [];
+  let packageChanged = false;
+  let indexChanged = false;
+
+  try {
+    global.__suppressWatcher = true;
+    for (const f of chosenFiles) {
+      const res = await applySingleFile(pending, f, forcedTemplates, manualForceTemplate);
+      if (res.status === 'skipped') {
+        skipped.push(res.label);
+        continue;
       }
+      applied.push(res.label);
+      if (res.backupNote) backedUp.push(res.backupNote);
+      if (res.packageChanged) packageChanged = true;
+      if (res.indexChanged) indexChanged = true;
+    }
 
-      const selectableFiles = changedFiles.filter(f => !isProtectedPath(f.filename));
-      if (selectableFiles.length === 0) {
-        saveLocalVersion(latestSha, branch);
+    // Bersihkan juga cache lenwy.js agar perubahan library/ atau len.js langsung terbaca
+    try {
+      delete require.cache[require.resolve(path.join(process.cwd(), 'lenwy.js'))];
+    } catch {}
+    if (typeof reloadPlugins === 'function') reloadPlugins();
+
+    if (!isPartial) {
+      saveLocalVersion(pending.latestSha, pending.branch);
+    }
+
+    let report = `Update selesai (${pending.latestSha.slice(0, 7)})${isPartial ? ' [parsial]' : ''}\n`;
+    if (applied.length > 0) {
+      report += `\nDiterapkan (${applied.length}):\n${applied.map(x => `- ${x}`).join('\n')}\n`;
+    }
+    if (backedUp.length > 0) {
+      report += `\nBackup template lama:\n${backedUp.map(x => `- ${x}`).join('\n')}\n`;
+    }
+    if (skipped.length > 0) {
+      report += `\nDilewati (${skipped.length}):\n${skipped.map(x => `- ${x}`).join('\n')}\n`;
+    }
+    if (!manualForceTemplate && Array.isArray(pending.skippedTemplateFiles) && pending.skippedTemplateFiles.length > 0) {
+      report += `\nTemplate berubah di GitHub (dilewati): ${pending.skippedTemplateFiles.map(f => f.filename).join(', ')}\n`;
+    }
+    if (packageChanged) {
+      report += `\nCatatan: package.json berubah, jalankan npm install jika ada dependensi baru.`;
+    }
+    if (indexChanged) {
+      report += `\nCatatan: index.js diperbarui, silakan restart bot jika ingin memuat ulang koneksi utama.`;
+    }
+
+    return await m.reply(report.trim());
+  } catch (err) {
+    console.error('[updatebot]', err);
+    return m.reply(`❌ Gagal menerapkan update:\n${err.message}`);
+  } finally {
+    setTimeout(() => {
+      global.__suppressWatcher = false;
+    }, 600);
+  }
+}
+
+async function handleCheckPreview({ m, command, prefix }, react, senderKey, cfg) {
+  await react('🔍');
+  try {
+    const localVer = readLocalVersion();
+    const { latestSha, newCommits, changedFiles } = await checkUpdatesFromServer(cfg, localVer.sha);
+
+    if (localVer.sha && localVer.sha === latestSha) {
+      const latestMsg = newCommits[0]?.message?.split('\n')[0] || '-';
+      return m.reply(
+        `Bot sudah di versi terbaru (${latestSha.slice(0, 7)}).\n` +
+        `Commit terakhir: ${latestMsg}`
+      );
+    }
+
+    const forcedTemplates = parseForcedTemplates(newCommits);
+    const mandatoryFiles = [];
+    const otherFiles = [];
+    const skippedTemplateFiles = [];
+
+    for (const f of changedFiles) {
+      const norm = normalizePath(f.filename);
+      if (isProtectedPath(norm, forcedTemplates)) {
+        if (isTemplatePath(norm)) skippedTemplateFiles.push(f);
+        continue;
+      }
+      if (isTemplatePath(norm) && forcedTemplates.has(norm.toLowerCase())) {
+        mandatoryFiles.push({ ...f, _mandatory: true });
+      } else {
+        otherFiles.push(f);
+      }
+    }
+
+    const selectableFiles = [...mandatoryFiles, ...otherFiles];
+
+    if (selectableFiles.length === 0) {
+      if (skippedTemplateFiles.length === 0) {
+        saveLocalVersion(latestSha, cfg.branch);
         return m.reply(`Tidak ada file kode yang perlu diperbarui. Versi disinkronkan ke ${latestSha.slice(0, 7)}.`);
       }
 
       pendingUpdates.set(senderKey, {
         ...cfg,
         latestSha,
-        files: selectableFiles,
+        files: [],
+        skippedTemplateFiles,
+        forcedTemplates: [...forcedTemplates],
         expiresAt: Date.now() + CONFIRM_TTL_MS,
       });
-
-      const commitList = newCommits
-        .map(c => `- ${c.sha.slice(0, 7)} ${(c.message || '').split('\n')[0]}`)
-        .join('\n');
-
-      const fileList = selectableFiles
-        .map((f, i) => `${i + 1}. [${statusBadge(f.status)}] ${f.filename}`)
-        .join('\n');
-
-      const hasPkg = selectableFiles.some(f => f.filename === 'package.json');
-
-      let msg = `Update tersedia (${localVer.sha ? localVer.sha.slice(0, 7) : 'baru'} -> ${latestSha.slice(0, 7)})\n\n`;
-      msg += `Perubahan terbaru:\n${commitList}\n\n`;
-      msg += `File berubah (${selectableFiles.length}):\n${fileList}\n`;
-      if (hasPkg) msg += `\nCatatan: package.json ikut berubah.\n`;
-      msg += `\nKonfirmasi berlaku 2 menit:\n`;
-      msg += `- ${prefix + command} confirm (update semua)\n`;
-      msg += `- ${prefix + command} confirm 1,2 (pilih nomor)\n`;
-      msg += `- ${prefix + command} cancel (batal)`;
-
-      return m.reply(msg);
-    } catch (err) {
-      console.error('[updatebot]', err);
-      return m.reply(`❌ Gagal mengecek update:\n${err.message}`);
+      saveLocalVersion(latestSha, cfg.branch);
+      return m.reply(
+        `Tidak ada file kode yang perlu diperbarui. Versi disinkronkan ke ${latestSha.slice(0, 7)}.\n\n` +
+        `Template berubah di GitHub tapi dilewati (sudah ada di lokal):\n` +
+        `${skippedTemplateFiles.map(f => `- ${f.filename}`).join('\n')}\n\n` +
+        `Ketik *${prefix + command} confirm --force-template* dalam 2 menit jika ingin menimpa dan backup ke .bak.`
+      );
     }
+
+    pendingUpdates.set(senderKey, {
+      ...cfg,
+      latestSha,
+      files: selectableFiles,
+      skippedTemplateFiles,
+      forcedTemplates: [...forcedTemplates],
+      expiresAt: Date.now() + CONFIRM_TTL_MS,
+    });
+
+    const commitList = newCommits
+      .map(c => `- ${c.sha.slice(0, 7)} ${(c.message || '').split('\n')[0]}`)
+      .join('\n');
+
+    const fileList = selectableFiles
+      .map((f, i) => (
+        f._mandatory
+          ? `${i + 1}. *[WAJIB] ${f.filename}*`
+          : `${i + 1}. [${statusBadge(f.status)}] ${f.filename}`
+      ))
+      .join('\n');
+
+    const hasPkg = selectableFiles.some(f => f.filename === 'package.json');
+
+    let msg = `Update tersedia (${localVer.sha ? localVer.sha.slice(0, 7) : 'baru'} -> ${latestSha.slice(0, 7)})\n\n`;
+    msg += `Perubahan terbaru:\n${commitList}\n\n`;
+    msg += `File berubah (${selectableFiles.length}):\n${fileList}\n`;
+    if (skippedTemplateFiles.length > 0) {
+      msg += `\nTemplate berubah di GitHub (dilewati otomatis):\n${skippedTemplateFiles.map(f => `- ${f.filename}`).join('\n')}\n`;
+      msg += `Tambah --force-template saat confirm jika ingin menimpa & backup .bak.\n`;
+    }
+    if (hasPkg) msg += `\nCatatan: package.json ikut berubah.\n`;
+    msg += `\nKonfirmasi berlaku 2 menit:\n`;
+    msg += `- ${prefix + command} confirm (update semua)\n`;
+    msg += `- ${prefix + command} confirm 1,2 (pilih nomor)\n`;
+    if (skippedTemplateFiles.length > 0) {
+      msg += `- ${prefix + command} confirm --force-template (termasuk timpa template)\n`;
+    }
+    msg += `- ${prefix + command} cancel (batal)`;
+
+    return m.reply(msg);
+  } catch (err) {
+    console.error('[updatebot]', err);
+    return m.reply(`❌ Gagal mengecek update:\n${err.message}`);
+  }
+}
+
+module.exports = {
+  command: 'updatebot',
+  aliases: ['cekupdate'],
+  category: 'OWNER',
+  async execute(ctx) {
+    const { lenwy, m, args, isCreator, mess } = ctx;
+    if (!isCreator) return m.reply(mess.owner);
+
+    const react = (emoji) => lenwy.sendMessage(m.chat, { react: { text: emoji, key: m.key } });
+    const senderKey = m.sender;
+    const sub = (args[0] || '').toLowerCase();
+
+    if (sub === 'cancel') {
+      return react(pendingUpdates.delete(senderKey) ? '✅' : '❌');
+    }
+    if (sub === 'confirm') {
+      return handleConfirmUpdate(ctx, react, senderKey);
+    }
+    return handleCheckPreview(ctx, react, senderKey, getUpdaterConfig());
   },
 };
