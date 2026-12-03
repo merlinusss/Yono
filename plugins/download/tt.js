@@ -1,60 +1,75 @@
 module.exports = {
   command: 'tt',
+  aliases: ['tiktok'],
   category: 'DOWNLOAD',
   async execute(ctx) {
-    const { lenwy, m, text, mess, quoted, LenwyLD, libs } = ctx;
+    const { lenwy, m, text, mess, LenwyLD, libs } = ctx;
     const { isUrl } = libs;
 
-if (!text) return m.reply(`*Link Tiktoknya Mana?*`);
-  if (!isUrl(text)) return m.reply(mess.link);
-  
-  LenwyLD();
+    if (!text) return m.reply('*Link Tiktoknya Mana?*');
+    if (!isUrl(text)) return m.reply(mess.link);
 
-  try {
-    let response = await (await fetch(`https://api.siputzx.my.id/api/d/tiktok/v2?url=${encodeURIComponent(text)}`)).json();
-    console.log(response);
-
-    if (!response.status || !response.data) {
-      return m.reply("Gagal mengambil data dari API.");
+    const domain = global.api?.merlinus?.domain || 'merlapi.xyz';
+    const apikey = global.api?.merlinus?.apikey;
+    if (!apikey) {
+      return m.reply('Konfigurasi API merlinus belum lengkap.');
     }
 
-    let data = response.data;
-    
-    let capt = `*Title:* ${data.text || 'No Title'}\n` +
-               `*Author:* ${data.author_nickname}\n` +
-               `*Views:* ${data.play_count.toLocaleString()} | *Likes:* ${data.like_count.toLocaleString()}\n` +
-               `*Shares:* ${data.share_count.toLocaleString()}`;
+    LenwyLD();
 
-    if (data.slides && typeof data.slides === 'object') {
-      for (const key in data.slides) {
-        const slide = data.slides[key];
-        if (slide?.url) {
-          await lenwy.sendMessage(m.chat, { image: { url: slide.url } }, { quoted: m });
-        }
+    try {
+      const qs = new URLSearchParams({ url: text, apikey }).toString();
+      const res = await fetch(`https://${domain}/api/downloader/tiktok?${qs}`);
+      const response = await res.json().catch(() => null);
+
+      if (!res.ok || !response?.status || !response?.result) {
+        return m.reply(response?.message || 'Gagal mengambil data dari API.');
       }
-      m.reply(capt || '');
-    } else if (data.no_watermark_link) {
-      let videoUrl = data.no_watermark_link;
-      await lenwy.sendMessage(m.chat, {
-        video: { url: videoUrl },
-        caption: capt
-      }, { quoted: m });
-    } else {
-      m.reply("Tipe konten tidak dikenali atau media tidak ditemukan.");
-    }
 
-    if (data.music_link) {
-      let audioTitle = 'Tiktok_Audio';
-      await lenwy.sendMessage(m.chat, {
-        audio: { url: data.music_link },
-        mimetype: 'audio/mpeg',
-        fileName: `${audioTitle}.mp3`
-      }, { quoted: m });
-    }
+      const data = response.result;
+      const media = data.media || {};
+      const authorName = data.author?.nickname || data.author?.username || '-';
+      const views = Number(data.stats?.views || 0).toLocaleString();
+      const likes = Number(data.stats?.likes || 0).toLocaleString();
+      const shares = Number(data.stats?.shares || 0).toLocaleString();
 
-  } catch (error) {
-    console.error("Error TikTok DL:", error);
-    m.reply("Terjadi kesalahan saat memproses permintaan.");
-  }
+      const capt =
+        `*Title:* ${data.title || 'No Title'}\n` +
+        `*Author:* ${authorName}\n` +
+        `*Views:* ${views} | *Likes:* ${likes}\n` +
+        `*Shares:* ${shares}`;
+
+      if (data.type === 'image' || (Array.isArray(media.images) && media.images.length > 0)) {
+        const images = (media.images || []).filter(Boolean);
+        if (images.length === 0) {
+          return m.reply('Gambar tidak ditemukan di response API.');
+        }
+        for (const imgUrl of images) {
+          await lenwy.sendMessage(m.chat, { image: { url: imgUrl } }, { quoted: m });
+        }
+        await m.reply(capt);
+      } else {
+        const videoUrl = media.no_watermark || media.hd || media.watermark;
+        if (!videoUrl) {
+          return m.reply('Tipe konten tidak dikenali atau media tidak ditemukan.');
+        }
+        await lenwy.sendMessage(m.chat, {
+          video: { url: videoUrl },
+          caption: capt,
+        }, { quoted: m });
+      }
+
+      const audioUrl = media.audio || data.music?.url;
+      if (audioUrl) {
+        await lenwy.sendMessage(m.chat, {
+          audio: { url: audioUrl },
+          mimetype: 'audio/mpeg',
+          fileName: 'Tiktok_Audio.mp3',
+        }, { quoted: m });
+      }
+    } catch (error) {
+      console.error('Error TikTok DL:', error);
+      m.reply('Terjadi kesalahan saat memproses permintaan.');
+    }
   },
 };
