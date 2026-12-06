@@ -30,6 +30,7 @@ const roles = require('./library/roles');
 const { startHotReload } = require('./library/watcher');
 const { loadTemplate, applyTemplate } = require('./library/template');
 const { clearStalePending } = require('./project/topupHelper');
+const { startDigiflazzSync } = require('./project/digiflazz');
 
 function getTimeInfo() {
   const now = moment.tz('Asia/Jakarta');
@@ -939,4 +940,5 @@ cron.schedule('* * * * *', () => {
 });
 
 startHotReload();
+startDigiflazzSync();
 connectToWhatsApp();

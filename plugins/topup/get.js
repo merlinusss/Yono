@@ -40,6 +40,28 @@ function getBrandTypeKey(product) {
   return type !== 'umum' ? `${brand} ${type}` : brand;
 }
 
+const CATALOG_HEADER =
+  `.  ׅ  ⢀⣤⣤             \n` +
+  ` ⢀⣾⠛⣿⠁  𝗉𝖾𝖺𝖼𝖾   𝗈𝖿    𝗁𝖾𝖺𝗏𝖾𝗇;  🌙    \n` +
+  ` ⣾⠇  ⣿⡀    ꣑୧  ּ ִֶָ   𝖻𝖾 𝗅𝗂𝗄𝖾 𝗍𝗁𝖾 𝗆𝗈𝗈𝗇       \n` +
+  ` ⣿⡄   ⠘⢷⣤⣀⣀⣀⣠⣦  ┈──────┈     \n` +
+  ` ⠘⢿⣄    ⠉⠉⠉⣩⡿⠃ 𝗂𝗇𝗌𝗉𝗂𝗋𝗂𝗇𝗀  𝗉𝖾𝗈𝗉𝗅𝖾  𝖾𝗏𝖾𝗇\n` +
+  `    ⠙⠻⠷⠶⠶⠶⠟  𝗐𝗁𝖾𝗇 𝗒𝗈𝗎 𝖺𝗋𝖾 𝗌𝗈 𝖿𝖺𝗋 ±\n`;
+
+const CATALOG_FOOTER =
+  `\n\nㅤ    𝖼⃘𐑋±  𝟨𝟨'𝗌   𝗌𝗂𝗅𝖾𝗇𝖼𝖾   🌙.   𝗅𝗂𝗀𝗁𝗍 !\n` +
+  `ㅤ        🏛   𝗇𝗈𝗍𝖾𝗌   ¿?   𝗅𝗂𝗍𝖾𝗋𝖺𝖼𝗒  ¡!\n` +
+  `ㅤ   ⓘ.  𝗉𝗈𝗐𝖾𝗋𝖾𝖽 𝖻𝗒 𝗒𝗈𝗎𝗋 𝖻𝗈𝗍`;
+
+const PRICELIST_HEADER =
+  `⠀⠀⠀⢸⣦⡀⠀⠀⠀⠀⢀⡄ \n` +
+  `⠀⠀⠀⢸⣏⠻⣶⣤⡶⢾⡿⠁ 𝗅𝗂𝗍𝗍𝗅𝖾 𝗌𝗍𝖺𝗋𝗌 𝗐𝗂𝗍𝗁 𝖽𝗋𝖾𝖺𝗆𝗌\n` +
+  `⠀⠀⣀⣼⠷⠀⠀⠁⢀⣿⠃⠀╰     ⁺ִ 💫.    ╮  𝖳𝗁𝖾 𝗌𝗍𝖺𝗋𝗌 .\n` +
+  `⠴⣾⣯⣅⣀⠀⠀⠀⠈⢻⣦⡀ 𝖽𝗈𝗇𝗍 𝖼𝗈𝗆𝗉𝖾𝗍𝖾 𝖿𝗈𝗋\n` +
+  `⠀⠀⠀⠉⢻⡇⣤⣾⣿⣷⣿⣿⡄ 𝖺𝗍𝗍𝖾𝗇𝗍𝗂𝗈𝗇, 𝗍𝗁𝖾𝗒 𝗃𝗎𝗌𝗍 \n` +
+  `⠀⠀⠀⠀⠸⣿⡿⠏ 𝗌𝗁𝗂𝗇𝖾 𝗂𝗇 𝗍𝗁𝖾𝗂𝗋 𝗈𝗐𝗇 𝗐𝖺𝗒. !! ‹𝟹  \n` +
+  `⠀⠀⠀⠀⠀⠟⠁┈─────┈ 𝖼𝗁𝖾𝖼𝗄 𝗒𝗈𝗎𝗋 𝗉𝗋𝗂𝖼𝖾𝗅𝗂𝗌𝗍 ¡!\n\n`;
+
 function formatProductLine(product, { isDetailMode, userRole, config, formatSaldo, calcAllRolePrices, calcRolePrice }) {
   const statusIcon = product.seller_product_status && product.buyer_product_status ? '✅' : '⛔';
   const basePrice = Number(product.price || 0);
@@ -48,17 +70,21 @@ function formatProductLine(product, { isDetailMode, userRole, config, formatSald
     const prices = calcAllRolePrices(basePrice, config);
     const roles = global.settings?.roles || {};
     return (
-      `${statusIcon} *${product.product_name}* (\`${product.buyer_sku_code}\`)\n` +
-      `   ${roles.role1 || 'Bronze'}: ${formatSaldo(prices.role1)} | ` +
-      `${roles.role2 || 'Silver'}: ${formatSaldo(prices.role2)} | ` +
-      `${roles.role3 || 'Gold'}: ${formatSaldo(prices.role3)}`
+      `ㅤ╭⫍🏛 ╮${product.product_name}\n` +
+      `ㅤ.. 𖹭 ╯ Kode produk ⦂ ${product.buyer_sku_code}\n` +
+      `ㅤ╰ 𖹭..  Status ⦂ ${statusIcon}\n` +
+      `ㅤ.. 𖹭 ╯ Harga ${roles.role2 || 'Silver'} ⦂ ${formatSaldo(prices.role2)}\n` +
+      `ㅤ╰ 𖹭..  Harga ${roles.role1 || 'Bronze'} ⦂ ${formatSaldo(prices.role1)}\n` +
+      `ㅤ.. 𖹭 ╯ Harga ${roles.role3 || 'Gold'} ⦂ ${formatSaldo(prices.role3)}`
     );
   }
 
   const price = calcRolePrice(basePrice, userRole, config);
   return (
-    `${statusIcon} *${product.product_name}*\n` +
-    `   Kode: \`${product.buyer_sku_code}\` | Harga: ${formatSaldo(price)}`
+    `ㅤ╭⫍🏛 ╮${product.product_name}\n` +
+    `ㅤ.. 𖹭 ╯ Kode produk ⦂ ${product.buyer_sku_code}\n` +
+    `ㅤ╰ 𖹭..  Status ⦂ ${statusIcon}\n` +
+    `ㅤ.. 𖹭 ╯ Harga ⦂ ${formatSaldo(price)}`
   );
 }
 
@@ -74,7 +100,7 @@ function renderProductsGrouped(products, opts) {
   const sections = [];
   for (const [title, items] of groups.entries()) {
     items.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
-    const lines = items.map(p => formatProductLine(p, opts)).join('\n');
+    const lines = items.map(p => formatProductLine(p, opts)).join('\n\n');
     sections.push(`*${title.toUpperCase()}* (${items.length})\n${lines}`);
   }
   return sections.join('\n\n');
@@ -137,21 +163,23 @@ module.exports = {
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([, cat]) => {
           const brands = [...new Set(cat.items.map(getBrandTypeKey))].sort();
-          return `*${cat.name.toUpperCase()}* (${cat.items.length} produk)\n• ${brands.join(', ')}`;
+          const brandRows = brands.map(b => ` ㅤ ㅤ╎ 𑣿 ⤾ ׂ ${b}`).join('\n');
+          return (
+            `\n ㅤ ㅤ ┈─────┈  ${cat.name}\n` +
+            ` ㅤ ㅤ╰     ⁺ִ 🏛.    ╮\n` +
+            `${brandRows}\n` +
+            `ㅤㅤㅤㅤ• ──────── ╯`
+          );
         })
-        .join('\n\n');
+        .join('\n');
 
       return lenwy.sendMessage(
         m.chat,
         {
           text:
-            `*DAFTAR LAYANAN TOPUP*\n` +
-            `Role Anda: ${getRoleName(userRole)}\n\n` +
-            `${catLines}\n\n` +
-            `Cara pakai:\n` +
-            `- ${prefix}get <kategori> (cth: ${prefix}get data, ${prefix}get pulsa)\n` +
-            `- ${prefix}get <kategori> <brand> (cth: ${prefix}get data by.u)\n` +
-            `- ${prefix}get <brand/kata kunci> (cth: ${prefix}get ml, ${prefix}get ff)`,
+            `${CATALOG_HEADER}${catLines}${CATALOG_FOOTER}\n\n` +
+            `Role Anda: ${getRoleName(userRole)}\n` +
+            `Contoh: *${prefix}get ml* | *${prefix}get data* | *${prefix}get data by.u*`,
         },
         { quoted: m }
       );
@@ -173,7 +201,7 @@ module.exports = {
             m.chat,
             {
               text:
-                `*KATEGORI ${catObj.name.toUpperCase()}* (${catObj.items.length} produk)\n` +
+                `${PRICELIST_HEADER}*KATEGORI ${catObj.name.toUpperCase()}* (${catObj.items.length} produk)\n` +
                 `Role: ${getRoleName(userRole)}\n\n${body}`,
               mentions: [m.sender],
             },
@@ -233,7 +261,7 @@ module.exports = {
       const clipNote = matched.length > clipped.length ? `\n\n_(Menampilkan ${clipped.length} dari ${matched.length} produk)_` : '';
       return lenwy.sendMessage(
         m.chat,
-        { text: `Role: ${getRoleName(userRole)}\n\n${body}${extraVariantsHint}${clipNote}`, mentions: [m.sender] },
+        { text: `${PRICELIST_HEADER}Role: ${getRoleName(userRole)}\n\n${body}${extraVariantsHint}${clipNote}`, mentions: [m.sender] },
         { quoted: m }
       );
     }
@@ -277,7 +305,7 @@ module.exports = {
       const body = renderProductsGrouped(exactMatches, formatOpts);
       return lenwy.sendMessage(
         m.chat,
-        { text: `Role: ${getRoleName(userRole)}\n\n${body}${extraVariantsHint}${splitHint}`, mentions: [m.sender] },
+        { text: `${PRICELIST_HEADER}Role: ${getRoleName(userRole)}\n\n${body}${extraVariantsHint}${splitHint}`, mentions: [m.sender] },
         { quoted: m }
       );
     }
@@ -301,7 +329,7 @@ module.exports = {
         : '';
     return lenwy.sendMessage(
       m.chat,
-      { text: `Hasil pencarian "${text}" (Role: ${getRoleName(userRole)})\n\n${body}${moreNote}`, mentions: [m.sender] },
+      { text: `${PRICELIST_HEADER}Hasil pencarian "${text}" (Role: ${getRoleName(userRole)})\n\n${body}${moreNote}`, mentions: [m.sender] },
       { quoted: m }
     );
   },
