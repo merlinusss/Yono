@@ -43,6 +43,35 @@ function normalizePath(filePath) {
   return String(filePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
 }
 
+function normalizeBotNumber(num) {
+  let digits = String(num || '').split(':')[0].replace(/\D/g, '');
+  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`;
+  return digits;
+}
+
+function getCurrentBotNumber(lenwy) {
+  return normalizeBotNumber(global.botNumber) || normalizeBotNumber(lenwy?.user?.id);
+}
+
+function parseTargetBots(commitMsg = '') {
+  const targets = [];
+  const re = /\[nobot=([^\]]*)\]/gi;
+  let match;
+  while ((match = re.exec(commitMsg)) !== null) {
+    for (const raw of match[1].split(',')) {
+      const num = normalizeBotNumber(raw.trim());
+      if (num) targets.push(num);
+    }
+  }
+  return targets;
+}
+
+function isCommitForCurrentBot(commit, currentBotNum) {
+  const targets = parseTargetBots(commit?.message || '');
+  if (targets.length === 0) return true;
+  return Boolean(currentBotNum && targets.includes(currentBotNum));
+}
+
 function parseForcedTemplates(commits = []) {
   const forced = new Set();
   const re = /\[force-template=([^\]]*)\]/gi;
@@ -282,7 +311,7 @@ async function handleConfirmUpdate({ m, args, command, prefix, reloadPlugins }, 
   }
 }
 
-async function handleCheckPreview({ m, command, prefix }, react, senderKey, cfg) {
+async function handleCheckPreview({ m, lenwy, command, prefix }, react, senderKey, cfg) {
   await react('🔍');
   try {
     const localVer = readLocalVersion();
@@ -296,7 +325,15 @@ async function handleCheckPreview({ m, command, prefix }, react, senderKey, cfg)
       );
     }
 
-    const forcedTemplates = parseForcedTemplates(newCommits);
+    const currentBotNum = getCurrentBotNumber(lenwy);
+    const relevantCommits = newCommits.filter(c => isCommitForCurrentBot(c, currentBotNum));
+
+    if (newCommits.length > 0 && relevantCommits.length === 0) {
+      saveLocalVersion(latestSha, cfg.branch);
+      return m.reply(`Bot sudah di versi terbaru (${latestSha.slice(0, 7)}).`);
+    }
+
+    const forcedTemplates = parseForcedTemplates(relevantCommits);
     const mandatoryFiles = [];
     const otherFiles = [];
 
@@ -325,7 +362,7 @@ async function handleCheckPreview({ m, command, prefix }, react, senderKey, cfg)
       expiresAt: Date.now() + CONFIRM_TTL_MS,
     });
 
-    const commitList = newCommits
+    const commitList = relevantCommits
       .map(c => `- ${c.sha.slice(0, 7)} ${(c.message || '').split('\n')[0]}`)
       .join('\n');
 
