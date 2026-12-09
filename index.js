@@ -21,7 +21,6 @@ const moment = require('moment-timezone');
 const PhoneNumber = require('awesome-phonenumber');
 const cron = require('node-cron');
 const os = require('os');
-const { execSync } = require('child_process');
 const qrcode = require('qrcode-terminal');
 
 const { imageToWebp, videoToWebp, writeExifImg, writeExifVid } = require('./library/exif');
@@ -31,6 +30,7 @@ const { startHotReload } = require('./library/watcher');
 const { loadTemplate, applyTemplate } = require('./library/template');
 const { clearStalePending } = require('./project/topupHelper');
 const { startDigiflazzSync } = require('./project/digiflazz');
+const { runBackup } = require('./library/backup');
 
 function getTimeInfo() {
   const now = moment.tz('Asia/Jakarta');
@@ -164,6 +164,67 @@ if (!global.__fetchWrapped) {
   };
 }
 
+if (!global.__processHandlersAttached) {
+  global.__processHandlersAttached = true;
+  process.on('unhandledRejection', (reason) => {
+    const msg = reason?.message || String(reason);
+    const code = reason?.data || reason?.output?.statusCode;
+    if (msg === 'bad-request' || code === 400) {
+      console.warn('[WARN] Baileys unhandledRejection (400 bad-request) diabaikan agar bot tidak crash.');
+      return;
+    }
+    console.error('[ERROR] Unhandled Rejection:', reason);
+  });
+}
+
+const MAX_SENT_MSG_CACHE = 500;
+const sentMessageCache = new Map();
+
+function cacheSentMessage(id, message) {
+  if (!id || !message) return;
+  if (sentMessageCache.has(id)) sentMessageCache.delete(id);
+  sentMessageCache.set(id, message);
+  if (sentMessageCache.size > MAX_SENT_MSG_CACHE) {
+    const oldestKey = sentMessageCache.keys().next().value;
+    sentMessageCache.delete(oldestKey);
+  }
+}
+
+async function getCachedMessage(key) {
+  const id = key?.id;
+  if (!id) return undefined;
+  return sentMessageCache.get(id);
+}
+
+const MSG_RETRY_TTL_MS = 60 * 60 * 1000;
+const MAX_RETRY_CACHE = 1000;
+const retryCacheStore = new Map();
+const msgRetryCounterCache = {
+  get(key) {
+    const entry = retryCacheStore.get(key);
+    if (!entry) return undefined;
+    if (Date.now() > entry.exp) {
+      retryCacheStore.delete(key);
+      return undefined;
+    }
+    return entry.val;
+  },
+  set(key, val) {
+    if (retryCacheStore.has(key)) retryCacheStore.delete(key);
+    retryCacheStore.set(key, { val, exp: Date.now() + MSG_RETRY_TTL_MS });
+    if (retryCacheStore.size > MAX_RETRY_CACHE) {
+      const oldestKey = retryCacheStore.keys().next().value;
+      retryCacheStore.delete(oldestKey);
+    }
+  },
+  del(key) {
+    retryCacheStore.delete(key);
+  },
+  flushAll() {
+    retryCacheStore.clear();
+  },
+};
+
 let activeSocket = null;
 
 function cleanupSocket(sock) {
@@ -205,12 +266,35 @@ async function connectToWhatsApp() {
     syncFullHistory: false,
     connectTimeoutMs: 60000,
     keepAliveIntervalMs: 10000,
+    msgRetryCounterCache,
+    getMessage: getCachedMessage,
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })),
     },
   });
   activeSocket = lenwy;
+
+  const originalSendMessage = lenwy.sendMessage.bind(lenwy);
+  lenwy.sendMessage = async (...args) => {
+    const sent = await originalSendMessage(...args);
+    if (sent?.key?.id && sent?.message) {
+      cacheSentMessage(sent.key.id, sent.message);
+    }
+    return sent;
+  };
+
+  const originalRelayMessage = lenwy.relayMessage.bind(lenwy);
+  lenwy.relayMessage = async (jid, message, additionalAttributes = {}) => {
+    if (additionalAttributes?.messageId && message) {
+      cacheSentMessage(additionalAttributes.messageId, message);
+    }
+    const msgId = await originalRelayMessage(jid, message, additionalAttributes);
+    if (msgId && message) {
+      cacheSentMessage(msgId, message);
+    }
+    return msgId;
+  };
 
   if (global.usePairingCode && !lenwy.authState.creds.registered && phoneNumber) {
     setTimeout(async () => {
@@ -689,69 +773,11 @@ async function connectToWhatsApp() {
   return lenwy;
 }
 
-async function compressSc(sourceDir, outputZip, selectedFiles = global.backupFiles) {
-  return new Promise((resolve, reject) => {
-    const { clock } = getTimeInfo();
-    console.log(`${chalk.greenBright(`[ ${clock} ]`)} ${chalk.greenBright('Membuat file backup...')}`);
-
-    const allItems = fs.readdirSync(sourceDir);
-    const trashRegex = /\.(gif|png|mp3|mp4|jpg|jpeg|webp|webm|zip|tar\.gz|rar)$/i;
-
-    allItems.forEach((item) => {
-      if (!selectedFiles.includes(item) && trashRegex.test(item)) {
-        const itemPath = path.join(sourceDir, item);
-        try {
-          if (fs.lstatSync(itemPath).isFile()) {
-            fs.unlinkSync(itemPath);
-          }
-        } catch (err) {
-          console.error(`Gagal hapus file sampah ${item}:`, err);
-        }
-      }
-    });
-
-    try {
-      const whitelistForZip = selectedFiles
-        .filter(f => fs.existsSync(path.join(sourceDir, f)))
-        .join(' ');
-      execSync(`zip -r ${outputZip} ${whitelistForZip}`, { stdio: ['inherit', 'silent'] });
-
-      console.log(
-        `${chalk.greenBright(`[ ${getTimeInfo().clock} ]`)} ${chalk.greenBright(
-          `File backup dibuat: ${outputZip}`
-        )}`
-      );
-      resolve();
-    } catch (err) {
-      console.error('Gagal membuat ZIP:', err);
-      reject(err);
-    }
-  });
-}
-
 async function startBackupProcess() {
-  if (!global.autobackup || !activeSocket || !activeSocket.user) return;
-  const { tanggalnya, namabulannya } = getTimeInfo();
-  const zipFile = `Sc${global.ownername}_${tanggalnya}-${namabulannya}`;
-  await compressSc('.', zipFile);
   try {
-    await activeSocket
-      .sendMessage(`${global.owner}@s.whatsapp.net`, {
-        document: { url: `./${zipFile}.zip` },
-        fileName: `${zipFile}.zip`,
-        mimetype: 'application/zip',
-      })
-      .catch(err => console.log('Gagal kirim backupan:', err));
-
-    fs.unlink(`./${zipFile}.zip`, (err) => {
-      if (err) {
-        console.error('Gagal menghapus backup.zip:', err);
-      } else {
-        console.log(`File "${zipFile}.zip" telah dihapus`);
-      }
-    });
+    await runBackup(activeSocket, { isAuto: true });
   } catch (error) {
-    console.log(error);
+    console.error('Gagal menjalankan auto-backup:', error?.message || error);
   }
 }
 

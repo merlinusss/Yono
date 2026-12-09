@@ -14,10 +14,23 @@ global.sessionName = 'Session'
 global.anticall = true
 global.autobackup = true
 global.usePairingCode = true // false = QR Code, true = Pairing Code
-global.backupFiles = [
-  'library', 'plugins', 'project', 'Session', 'storage', 'templates',
-  'index.js', 'len.js', 'lenwy.js',
-  'package-lock.json', 'package.json', 'readme.md', '.npmrc'
+global.backupExclude = [
+  'node_modules',
+  '.git',
+  '.codegraph',
+  '.agents',
+  'graphify-out',
+  'AGENTS.md',
+  'zabcdDontRemove.zip',
+  'ztrash.txt',
+  'zzCasePENTING.txt',
+  'zz.js',
+  '*.zip',
+  '*.tar.gz',
+  '*.rar',
+  '*.tmp',
+  '*.bak',
+  '*.log',
 ]
 
 // Pembayaran & API
