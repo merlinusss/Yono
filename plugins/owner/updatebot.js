@@ -28,6 +28,7 @@ const PERSONAL_LEN_KEYS = [
   'botname', 'emoji', 'packname', 'author', 'sessionName',
   'anticall', 'autobackup', 'usePairingCode',
   'licenseKeycash', 'idQris', 'productkeydigi', 'usernamedigi',
+  'apikeyHometopup', 'bearerHometopup', 'updateProtect',
 ];
 
 function getUpdaterConfig() {
@@ -93,10 +94,23 @@ function isTemplatePath(normPath) {
   return normPath.startsWith('templates/') && !normPath.endsWith('.bak');
 }
 
+function isCustomProtected(normPath) {
+  const list = Array.isArray(global.updateProtect) ? global.updateProtect : [];
+  for (const raw of list) {
+    const entry = normalizePath(raw);
+    if (!entry) continue;
+    if (entry.endsWith('/') ? normPath.startsWith(entry) : normPath === entry) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isProtectedPath(filePath, forcedTemplates = new Set()) {
   const norm = normalizePath(filePath);
   if (PROTECTED_EXACT.has(norm)) return true;
   if (PROTECTED_PREFIXES.some(p => norm.startsWith(p))) return true;
+  if (isCustomProtected(norm)) return true;
   // templates/* tidak ditimpa jika sudah ada di buyer, kecuali masuk forcedTemplates
   if (isTemplatePath(norm) && !forcedTemplates.has(norm.toLowerCase())) {
     if (fs.existsSync(path.join(process.cwd(), norm))) return true;
@@ -128,15 +142,22 @@ function mergeLenJs(newLenContent) {
   if (!fs.existsSync(lenPath)) return newLenContent;
   const oldLen = fs.readFileSync(lenPath, 'utf8');
   let merged = newLenContent;
+  const extraLines = [];
 
   for (const key of PERSONAL_LEN_KEYS) {
-    const m = oldLen.match(new RegExp(`^global\\.${key}\\s*=\\s*(.+)$`, 'm'));
-    if (m) {
-      merged = merged.replace(
-        new RegExp(`^global\\.${key}\\s*=\\s*(.+)$`, 'm'),
-        `global.${key} = ${m[1].trim()}`
-      );
+    const re = new RegExp(`^global\\.${key}\\s*=\\s*(.+)$`, 'm');
+    const m = oldLen.match(re);
+    if (!m) continue;
+    const line = `global.${key} = ${m[1].trim()}`;
+    if (re.test(merged)) {
+      merged = merged.replace(re, line);
+    } else {
+      extraLines.push(line);
     }
+  }
+
+  if (extraLines.length > 0) {
+    merged = `${merged.trimEnd()}\n\n// Konfigurasi Khusus\n${extraLines.join('\n')}\n`;
   }
   return merged;
 }
