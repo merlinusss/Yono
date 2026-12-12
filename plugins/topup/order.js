@@ -97,11 +97,11 @@ module.exports = {
     }
 
     let userName = '-';
-    if (serverId) {
+    const isMlbbProduct = /mobile\s*legends/i.test(`${item.brand || ''} ${item.product_name || ''}`);
+    if (serverId && isMlbbProduct) {
       try {
         const data = await cekMl(id, serverId);
-        const nicknameMatch = (data?.message || '').match(/In-Game Nickname:\s*(.+)/);
-        userName = nicknameMatch ? nicknameMatch[1].trim() : '-';
+        userName = data?.nickname || '-';
       } catch {
         userName = '-';
       }

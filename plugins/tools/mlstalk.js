@@ -1,58 +1,68 @@
+const { parseMlId, getMlProfile, getMlTopupInfo } = require('../../library/mlRegi');
+
 module.exports = {
   command: 'mlstalk',
   category: 'TOOLS',
   async execute(ctx) {
-    const { m, q, command, prefix, libs } = ctx;
-    const { axios } = libs;
+    const { m, q, command, prefix } = ctx;
 
-if (!q) return m.reply(`Contoh ${prefix + command} 696964467(8770)`);
-  
-  let [id, serverId] = q.split("(").map(v => v ? v.replace(")", "").trim() : "");
-  if (!id || !serverId) return m.reply(`Masukkan id dan idzone anda`);
-  
-  let nicknameUser = '-', regionUser = '-', regionFlag = '-', topupText = "";
-
-  try {
-    const baseUrl = `https://${global.api.merlinus.domain}/api/gameStalk`;
-    const apikey = global.api.merlinus.apikey;
-
-    const [resRegion, resTopup] = await Promise.all([
-      axios.get(`${baseUrl}/mlbb-region?id=${id}&zone=${serverId}&apikey=${apikey}`),
-      axios.get(`${baseUrl}/mlbb-infodm?id=${id}&zone=${serverId}&apikey=${apikey}`)
-    ].map(p => p.catch(() => null)));
-
-    const dataRegion = resRegion?.data?.result || {};
-    nicknameUser = dataRegion.nickname || '-';
-    regionUser = dataRegion.country || '-';
-    regionFlag = dataRegion.flag || '-';
-
-    const dataTopup = resTopup?.data?.result || {};
-    const dmGanda = dataTopup.dm_ganda || {};
-    const bundles = dataTopup.bundles || {};
-
-    if (Object.keys(dmGanda).length || Object.keys(bundles).length) {
-      for (let [pkg, status] of Object.entries(dmGanda)) {
-        topupText += `• ${pkg} 💎: ${status}\n`;
-      }
-      topupText += `\n🎁 *Bundles:*\n`;
-      for (let [pkg, status] of Object.entries(bundles)) {
-        topupText += `• ${pkg}: ${status}\n`;
-      }
-    } else {
-      topupText = "-";
+    if (!q) {
+      return m.reply(`Format: ${prefix + command} <id>(<zone>)\nContoh: ${prefix + command} 696964467(8770)`);
     }
-  } catch (e) {
-    console.error('Gagal fetch mlstalk:', e);
-    topupText = "-";
-  }
 
-  m.reply(`👤 *Username:* ${nicknameUser}
-🆔 *ID:* ${id}
-🌐 *ID Zone:* ${serverId}
-📍 *Region:* ${regionUser} 
-🏳 *Bendera:* ${regionFlag}
+    const parsed = parseMlId(q);
+    if (!parsed) {
+      return m.reply(`ID atau Zone tidak valid.\nContoh: ${prefix + command} 696964467(8770)`);
+    }
 
-🛒 *First Recharge:*
-${topupText.trim()}`);
+    const { userId, zoneId } = parsed;
+    const [profileRes, topupRes] = await Promise.allSettled([
+      getMlProfile(userId, zoneId),
+      getMlTopupInfo(userId, zoneId),
+    ]);
+
+    const profile = profileRes.status === 'fulfilled' ? profileRes.value : null;
+    const topup = topupRes.status === 'fulfilled' ? topupRes.value : null;
+
+    if (!profile && !topup) {
+      const reason =
+        profileRes.status === 'rejected'
+          ? profileRes.reason?.message
+          : 'Data akun tidak ditemukan';
+      console.error('Gagal fetch mlstalk:', reason);
+      return m.reply(`Gagal mengambil data MLBB (${reason || 'server error'}).`);
+    }
+
+    const nickname = profile?.nickname || '-';
+    const region = profile?.country || '-';
+    const flag = profile?.flag || '-';
+
+    let topupText = '-';
+    if (topup) {
+      const dmEntries = Object.entries(topup.dmGanda || {});
+      const bundleEntries = Object.entries(topup.bundles || {});
+      if (dmEntries.length || bundleEntries.length) {
+        const lines = [];
+        for (const [pkg, status] of dmEntries) {
+          lines.push(`- ${pkg} DM: ${status}`);
+        }
+        if (bundleEntries.length) {
+          lines.push('', '*Bundles:*');
+          for (const [pkg, status] of bundleEntries) {
+            lines.push(`- ${pkg}: ${status}`);
+          }
+        }
+        topupText = lines.join('\n');
+      }
+    }
+
+    return m.reply(
+      `*MLBB Stalk*\n` +
+        `Username: ${nickname}\n` +
+        `ID: ${userId}\n` +
+        `ID Zone: ${zoneId}\n` +
+        `Region: ${region} ${flag}\n\n` +
+        `*First Recharge:*\n${topupText}`
+    );
   },
 };

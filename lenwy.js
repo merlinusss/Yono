@@ -93,7 +93,7 @@ const { generateQris, checkQrisStatus, formatSaldo } = require('./project/paymen
 const topupHelper = require('./project/topupHelper');
 const { webpToMp4, imageToWebp, videoToWebp, writeExifImg, writeExifVid } = require('./library/exif');
 const { igdl } = require('btch-downloader');
-const { cekMl } = require('./library/mlRegi.js');
+const { cekMl, handleMlbbAutoDetect } = require('./library/mlRegi.js');
 const { getPlugin, reloadPlugins } = require('./library/pluginLoader');
 const roles = require('./library/roles');
 const dns = require('dns').promises;
@@ -461,6 +461,10 @@ module.exports = lenwy = async (lenwy, m, chatUpdate, store) => {
 
     if (global.db.data.settings[botNumber]?.autoread && m.message) {
       lenwy.readMessages([m.key]);
+    }
+
+    if (!isCmd && !isBan && (!isGcMuted || isCreator || isBot)) {
+      handleMlbbAutoDetect(m, lenwy).catch(() => {});
     }
 
     // ========== RESPONSE LIST FITUR ========== //

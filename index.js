@@ -111,27 +111,6 @@ if (!global.__processHandlersAttached) {
   });
 }
 
-async function handleMlbbAutoDetect(m, client) {
-  const msgText = (m.text || m.body || '').trim();
-  const match = msgText.match(/^(\d{6,12})\s*\((\d{3,5})\)$/);
-  if (!match) return;
-  const [, userId, zoneId] = match;
-  const url = `https://deoberon-api.vercel.app/stalk/mlbb?apikey=merl&userId=${userId}&zoneId=${zoneId}`;
-  try {
-    const response = await fetch(url);
-    if (!response.ok) return;
-    const data = await response.json();
-    if (!data?.status || !data.country_flag) return;
-    if (m.key?.id) {
-      await client.sendMessage(m.chat, {
-        react: { text: data.country_flag, key: m.key },
-      });
-    }
-  } catch (err) {
-    console.error('Error MLBB AutoDetect:', err?.message || err);
-  }
-}
-
 let activeSocket = null;
 
 function cleanupSocket(sock) {
@@ -219,7 +198,6 @@ async function connectToWhatsApp() {
       }
 
       const m = smsg(lenwy, mek, store);
-      handleMlbbAutoDetect(m, lenwy).catch(() => {});
       require('./lenwy')(lenwy, m, chatUpdate, store);
     } catch (err) {
       console.log(err);
