@@ -131,6 +131,18 @@ async function createBackupZip({ sourceDir = ROOT_DIR, includeSession = true } =
   return { zipFileName, zipPath, deletedTrash, targetCount: targets.length };
 }
 
+function resolveOwnerJid() {
+  const raw = Array.isArray(global.owner) ? global.owner[0] : global.owner;
+  let digits = String(raw || '').split('@')[0].replace(/[^0-9]/g, '');
+  if (digits.startsWith('0')) {
+    digits = '62' + digits.slice(1);
+  }
+  if (!digits) {
+    throw new Error('Nomor global.owner belum diatur atau tidak valid.');
+  }
+  return `${digits}@s.whatsapp.net`;
+}
+
 async function runBackup(sock, { includeSession = true, quoted, isAuto = false, onTrashCleaned } = {}) {
   if (isAuto && !global.autobackup) return null;
   if (!sock || !sock.user) {
@@ -145,6 +157,7 @@ async function runBackup(sock, { includeSession = true, quoted, isAuto = false, 
   isBackingUp = true;
   let zipPath = null;
   try {
+    const ownerJid = resolveOwnerJid();
     const result = await createBackupZip({ includeSession });
     zipPath = result.zipPath;
 
@@ -152,7 +165,8 @@ async function runBackup(sock, { includeSession = true, quoted, isAuto = false, 
       await onTrashCleaned(result.deletedTrash);
     }
 
-    const ownerJid = `${global.owner}@s.whatsapp.net`;
+    const quotedChat = quoted?.chat || quoted?.key?.remoteJid;
+    const sendOptions = quoted && quotedChat === ownerJid ? { quoted } : undefined;
     await sock.sendMessage(
       ownerJid,
       {
@@ -160,7 +174,7 @@ async function runBackup(sock, { includeSession = true, quoted, isAuto = false, 
         mimetype: 'application/zip',
         fileName: result.zipFileName,
       },
-      quoted ? { quoted } : undefined
+      sendOptions
     );
 
     return result;
