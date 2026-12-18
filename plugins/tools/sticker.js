@@ -1,7 +1,7 @@
 const fs = require('fs');
 const { isAnimatedWebp, audioToOggOpus } = require('../../library/exif');
 
-const MAX_AUDIO_SECONDS = 15;
+const MAX_AUDIO_SECONDS = 5;
 
 function getMsgMime(msg) {
   return (msg?.msg || msg)?.mimetype || '';
