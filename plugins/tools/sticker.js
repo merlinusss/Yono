@@ -1,7 +1,7 @@
 const fs = require('fs');
 const { isAnimatedWebp, audioToOggOpus } = require('../../library/exif');
 
-const MAX_AUDIO_SECONDS = 5;
+const MAX_AUDIO_SECONDS = 15;
 
 function getMsgMime(msg) {
   return (msg?.msg || msg)?.mimetype || '';
@@ -76,7 +76,7 @@ module.exports = {
       const metadata = { packname: global.packname || '-', author: global.author || '-' };
 
       const [stickerOut, ogg] = await Promise.all([
-        isVideo ? writeExifVid(visualBuffer, metadata) : writeExifImg(visualBuffer, metadata),
+        isVideo ? writeExifVid(visualBuffer, metadata, maxSec) : writeExifImg(visualBuffer, metadata),
         audioSourceBuffer ? audioToOggOpus(audioSourceBuffer, maxSec) : Promise.resolve(null),
       ]);
       outPath = stickerOut;

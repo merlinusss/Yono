@@ -90,7 +90,7 @@ async function imageToWebp(media) {
   });
 }
 
-function videoToWebp(media) {
+function videoToWebp(media, maxSeconds = 5) {
   const isGif = Buffer.isBuffer(media) && media.toString('hex', 0, 4) === '47494638';
   return runFfmpegBuffer(media, isGif ? '.gif' : '.mp4', '.webp', (cmd) => {
     cmd.addOutputOptions([
@@ -100,7 +100,7 @@ function videoToWebp(media) {
              '[b][p] paletteuse',
       '-loop', '0',
       '-ss', '00:00:00',
-      '-t', '00:00:05',
+      '-t', String(maxSeconds),
       '-preset', 'default',
       '-an', '-vsync', '0',
     ]).toFormat('webp');
@@ -143,8 +143,8 @@ async function writeExifImg(media, metadata) {
   return attachWebpExif(await imageToWebp(media), metadata);
 }
 
-async function writeExifVid(media, metadata) {
-  return attachWebpExif(await videoToWebp(media), metadata);
+async function writeExifVid(media, metadata, maxSeconds = 5) {
+  return attachWebpExif(await videoToWebp(media, maxSeconds), metadata);
 }
 
 async function writeExif(media, metadata) {
